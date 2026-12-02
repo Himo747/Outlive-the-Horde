@@ -12,6 +12,7 @@ local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local CombatService = require(script.Parent.RaidModules.CombatService)
 local LootService = require(script.Parent.RaidModules.LootService)
 local ZombieService = require(script.Parent.RaidModules.ZombieService)
+local InventoryService = require(script.Parent.RaidModules.InventoryService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
@@ -61,6 +62,7 @@ local function startFromSession(raidId: string, players: { Player }): boolean
 	RaidService.begin(present, { RaidId = raidId, InPlace = false, Records = records })
 	CombatService.armRaid()
 	LootService.armRaid()
+	InventoryService.start()
 	ZombieService.armRaid()
 	return true
 end
@@ -74,12 +76,14 @@ local function startSandbox()
 	RaidService.beginSandbox(Players:GetPlayers(), false)
 	CombatService.armRaid()
 	LootService.armRaid()
+	InventoryService.start()
 	ZombieService.armRaid()
 end
 
 AvatarScale.start()
 CombatService.start()
 LootService.start()
+InventoryService.start()
 ZombieService.start()
 
 task.spawn(function()

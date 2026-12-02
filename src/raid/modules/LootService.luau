@@ -93,6 +93,26 @@ local function ensure(part: BasePart): Box
 		OwnerUserId = nil,
 		RaidId = nil,
 	}
+	local drop = part:FindFirstChild("DropData")
+	if drop and drop:IsA("StringValue") and drop.Value ~= "" then
+		local ok, decoded = pcall(function()
+			return HttpService:JSONDecode(drop.Value)
+		end)
+		if ok and type(decoded) == "table" and type(decoded.DefId) == "string" then
+			local entry: Grid.Entry = {
+				InstId = if type(decoded.InstId) == "string"
+					then decoded.InstId
+					else HttpService:GenerateGUID(false),
+				DefId = decoded.DefId,
+				X = 0,
+				Y = 0,
+				R = if type(decoded.R) == "number" then decoded.R else 0,
+				Count = if type(decoded.Count) == "number" then decoded.Count else 1,
+			}
+			box.Items = { entry }
+			box.Rolled = true
+		end
+	end
 	boxes[part] = box
 	wirePrompt(part)
 	return box
@@ -174,9 +194,31 @@ function LootService.initCarry(player: Player)
 	if not member then
 		return
 	end
-	if member.Carry == nil then
-		member.Carry = emptyCarry(member)
+	local carry: Grid.Bag = member.Carry or emptyCarry(member)
+	member.Carry = carry
+	-- Sandbox raids start with empty gear; put a bandage and kit in the pack so meds can be tested.
+	if member.Sandbox and #carry.Items == 0 then
+		for _, defId in { "Bandage", "Medkit" } do
+			local def = Items.get(defId)
+			if def then
+				local x, y, r = Grid.anyFit(carry, def, nil)
+				if x and y and r ~= nil then
+					local e: Grid.Entry = {
+						InstId = newId(),
+						DefId = defId,
+						X = x,
+						Y = y,
+						R = r,
+						Count = def.StackMax,
+					}
+					if Grid.add(carry, e) == nil then
+						table.insert(carry.Items, e)
+					end
+				end
+			end
+		end
 	end
+	member.Player:SetAttribute("ZE_Encumbered", #carry.Items >= 4)
 end
 
 function LootService.dropBody(member: RaidService.Member)

@@ -21,6 +21,7 @@ local ProfileService = require(script.Parent.ProfileService)
 local CombatService = require(script.Parent.RaidModules.CombatService)
 local LootService = require(script.Parent.RaidModules.LootService)
 local ZombieService = require(script.Parent.RaidModules.ZombieService)
+local InventoryService = require(script.Parent.RaidModules.InventoryService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
@@ -214,6 +215,7 @@ local function launch(players: { Player })
 		RaidService.begin(players, { RaidId = raidId, InPlace = true, Records = records })
 		CombatService.armRaid()
 		LootService.armRaid()
+		InventoryService.start()
 		ZombieService.armRaid()
 		launched = false
 		pushState()
@@ -305,6 +307,7 @@ function QueueService.start()
 	Remotes.get(Config.Remotes.Raid)
 	CombatService.start()
 	LootService.start()
+	InventoryService.start()
 	ZombieService.start()
 
 	RaidService.configure({

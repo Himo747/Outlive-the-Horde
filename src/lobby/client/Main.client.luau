@@ -745,4 +745,5 @@ partyList.Text = player.DisplayName
 require(ReplicatedStorage.Shared.RaidHud).start()
 require(ReplicatedStorage.Shared.CombatClient).start()
 require(ReplicatedStorage.Shared.LootClient).start()
+require(ReplicatedStorage.Shared.RaidInvClient).start()
 print("[ZE] lobby client started")
