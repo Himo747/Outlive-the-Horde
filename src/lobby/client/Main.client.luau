@@ -10,13 +10,13 @@ local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local Quests = require(ReplicatedStorage.Shared.Quests)
+local DebugHud = require(ReplicatedStorage.Shared.DebugHud)
+local InputUtil = require(ReplicatedStorage.Shared.InputUtil)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
-
-MouseLock.start()
 
 local profile: ProfileSchema.Profile? = nil
 local saveMode = "Memory"
@@ -271,6 +271,9 @@ local function clear(parent: Instance)
 	end
 end
 
+local closeContext = Instance.new("InputContext")
+local rotateContext = Instance.new("InputContext")
+
 local function close()
 	if openKind then
 		Remotes.get(Config.Remotes.Stash):FireServer("Close")
@@ -278,11 +281,13 @@ local function close()
 	openKind = nil
 	dragging = nil
 	ui.Enabled = false
+	closeContext.Enabled = false
+	rotateContext.Enabled = false
 	MouseLock.set("Station", false)
 end
 closeBtn.Activated:Connect(close)
 
-local closeContext = Instance.new("InputContext")
+closeContext.Name = "StationContext"
 closeContext.Name = "StationContext"
 closeContext.Priority = 2000
 closeContext.Sink = true
@@ -295,10 +300,9 @@ local esc = Instance.new("InputBinding")
 esc.Name = "Esc"
 esc.KeyCode = Enum.KeyCode.Escape
 esc.Parent = closeAction
-closeContext.Parent = ReplicatedStorage
+InputUtil.parentContext(closeContext)
 closeAction.Pressed:Connect(close)
 
-local rotateContext = Instance.new("InputContext")
 rotateContext.Name = "StashRotateContext"
 rotateContext.Priority = 2010
 rotateContext.Sink = true
@@ -311,7 +315,7 @@ local rBind = Instance.new("InputBinding")
 rBind.Name = "R"
 rBind.KeyCode = Enum.KeyCode.R
 rBind.Parent = rotateAction
-rotateContext.Parent = ReplicatedStorage
+InputUtil.parentContext(rotateContext)
 
 local function cellAt(px: number, py: number, origin: Vector2): (number?, number?)
 	local p = profile
@@ -742,8 +746,18 @@ Remotes.get(Config.Remotes.Loadout).OnClientEvent
 	end)
 
 partyList.Text = player.DisplayName
-require(ReplicatedStorage.Shared.RaidHud).start()
-require(ReplicatedStorage.Shared.CombatClient).start()
-require(ReplicatedStorage.Shared.LootClient).start()
-require(ReplicatedStorage.Shared.RaidInvClient).start()
-print("[ZE] lobby client started")
+DebugHud.start()
+DebugHud.run("MouseLock", MouseLock.start)
+DebugHud.run("RaidHud", function()
+	require(ReplicatedStorage.Shared.RaidHud).start()
+end)
+DebugHud.run("CombatClient", function()
+	require(ReplicatedStorage.Shared.CombatClient).start()
+end)
+DebugHud.run("LootClient", function()
+	require(ReplicatedStorage.Shared.LootClient).start()
+end)
+DebugHud.run("RaidInvClient", function()
+	require(ReplicatedStorage.Shared.RaidInvClient).start()
+end)
+print("[ZE] lobby client started — F3 debug overlay, I/G inventory, R reload, Shift sprint")

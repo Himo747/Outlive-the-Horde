@@ -2,10 +2,14 @@
 -- In-raid gear / backpack panel. Tab or I toggles it and frees the mouse.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
+local DebugHud = require(ReplicatedStorage.Shared.DebugHud)
+local InputUtil = require(ReplicatedStorage.Shared.InputUtil)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
@@ -146,7 +150,7 @@ function RaidInvClient.start()
 	closeCtx.Priority = 2500
 	closeCtx.Sink = false
 	closeCtx.Enabled = true
-	closeCtx.Parent = ReplicatedStorage
+	InputUtil.parentContext(closeCtx)
 	local function bind(name: string, key: Enum.KeyCode): InputAction
 		local a = Instance.new("InputAction")
 		a.Name = name
@@ -158,14 +162,33 @@ function RaidInvClient.start()
 		b.Parent = a
 		return a
 	end
-	bind("InvTab", Enum.KeyCode.Tab).Pressed:Connect(function()
-		if inRaidNow() then
-			toggle()
+	local function requestToggle(source: string)
+		if not inRaidNow() or InputUtil.typing() then
+			return
 		end
+		DebugHud.noteInput("Inventory " .. source)
+		toggle()
+	end
+	bind("InvTab", Enum.KeyCode.Tab).Pressed:Connect(function()
+		requestToggle("IAS Tab")
 	end)
 	bind("InvI", Enum.KeyCode.I).Pressed:Connect(function()
-		if inRaidNow() then
-			toggle()
+		requestToggle("IAS I")
+	end)
+	bind("InvG", Enum.KeyCode.G).Pressed:Connect(function()
+		requestToggle("IAS G")
+	end)
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	end)
+	-- UIS fallback: Tab is often sunk by the CoreGui player list; I and G are primary.
+	UserInputService.InputBegan:Connect(function(input, _sunk)
+		if
+			input.KeyCode == Enum.KeyCode.I
+			or input.KeyCode == Enum.KeyCode.G
+			or input.KeyCode == Enum.KeyCode.Tab
+		then
+			requestToggle("UIS " .. input.KeyCode.Name)
 		end
 	end)
 

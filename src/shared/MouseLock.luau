@@ -4,8 +4,9 @@
 -- Menus set a named reason; Left Alt also frees the cursor so lobby UI and
 -- ProximityPrompts can be clicked. The camera stays first-person either way.
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+
+local InputUtil = require(script.Parent.InputUtil)
 
 local MouseLock = {}
 
@@ -124,7 +125,7 @@ function MouseLock.start()
 	ctx.Priority = 4000
 	ctx.Sink = false
 	ctx.Enabled = true
-	ctx.Parent = ReplicatedStorage
+	InputUtil.parentContext(ctx)
 	local alt = Instance.new("InputAction")
 	alt.Name = "FreeCursor"
 	alt.Type = Enum.InputActionType.Bool
@@ -140,6 +141,21 @@ function MouseLock.start()
 	alt.Released:Connect(function()
 		altHeld = false
 		apply()
+	end)
+	UserInputService.InputBegan:Connect(function(input, sunk)
+		if sunk or InputUtil.typing() then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.LeftAlt then
+			altHeld = true
+			apply()
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.KeyCode == Enum.KeyCode.LeftAlt then
+			altHeld = false
+			apply()
+		end
 	end)
 
 	apply()

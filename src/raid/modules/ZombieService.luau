@@ -5,6 +5,7 @@
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
@@ -32,6 +33,7 @@ type Zombie = {
 	RepathAt: number,
 	GroanAt: number,
 	State: string,
+	DesiredMove: Vector3,
 }
 
 local pack: { Zombie } = {}
@@ -103,11 +105,14 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	torso.Massless = true
 	torso.CanCollide = false
 	torso.Parent = m
-	local w1 = Instance.new("WeldConstraint")
-	w1.Part0 = root
-	w1.Part1 = torso
-	w1.Parent = root
 	torso.CFrame = root.CFrame
+	local rootJoint = Instance.new("Motor6D")
+	rootJoint.Name = "RootJoint"
+	rootJoint.Part0 = root
+	rootJoint.Part1 = torso
+	rootJoint.C0 = CFrame.new()
+	rootJoint.C1 = CFrame.new()
+	rootJoint.Parent = root
 
 	local head = Instance.new("Part")
 	head.Name = "Head"
@@ -117,11 +122,14 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	head.Massless = true
 	head.CanCollide = false
 	head.Parent = m
-	local w2 = Instance.new("WeldConstraint")
-	w2.Part0 = root
-	w2.Part1 = head
-	w2.Parent = root
 	head.CFrame = root.CFrame * CFrame.new(0, 1.5, 0)
+	local neck = Instance.new("Motor6D")
+	neck.Name = "Neck"
+	neck.Part0 = torso
+	neck.Part1 = head
+	neck.C0 = CFrame.new(0, 1, 0)
+	neck.C1 = CFrame.new(0, -0.5, 0)
+	neck.Parent = torso
 
 	local hum = Instance.new("Humanoid")
 	hum.DisplayName = "Zombie"
@@ -139,8 +147,12 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	end)
 	hum.Parent = m
 	m.PrimaryPart = root
-	pcall(function()
-		root:SetNetworkOwner(nil)
+	task.defer(function()
+		if root.Parent then
+			pcall(function()
+				root:SetNetworkOwner(nil)
+			end)
+		end
 	end)
 
 	local zombie: Zombie = {
@@ -161,6 +173,7 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 		RepathAt = 0,
 		GroanAt = 0,
 		State = "idle",
+		DesiredMove = Vector3.zero,
 	}
 	m:SetAttribute("ZE_AI", "idle")
 	hum.Died:Connect(function()
@@ -219,10 +232,12 @@ local function moveToward(z: Zombie, dest: Vector3)
 	local delta = dest - z.Root.Position
 	local flat = Vector3.new(delta.X, 0, delta.Z)
 	if flat.Magnitude < 0.4 then
+		z.DesiredMove = Vector3.zero
 		z.Humanoid:Move(Vector3.zero)
 		return
 	end
-	z.Humanoid:Move(flat.Unit)
+	z.DesiredMove = flat.Unit
+	z.Humanoid:Move(z.DesiredMove)
 end
 
 local function requestPath(z: Zombie, target: Vector3)
@@ -292,9 +307,6 @@ local function tick(dt: number)
 		if not z.Alive or z.Humanoid.Health <= 0 then
 			continue
 		end
-		pcall(function()
-			z.Root:SetNetworkOwner(nil)
-		end)
 		local player, dist, targetRoot = nearestRaidPlayer(z.Root.Position)
 		local heard = now < z.HeardUntil and z.HeardPos ~= nil
 		local los = if targetRoot then hasLos(z, targetRoot) else false
@@ -318,8 +330,10 @@ local function tick(dt: number)
 		z.Sleeping = action == "sleep"
 
 		if action == "sleep" then
+			z.DesiredMove = Vector3.zero
 			z.Humanoid:Move(Vector3.zero)
 		elseif action == "attack" and player and targetRoot then
+			z.DesiredMove = Vector3.zero
 			z.Humanoid:Move(Vector3.zero)
 			local look =
 				Vector3.new(targetRoot.Position.X, z.Root.Position.Y, targetRoot.Position.Z)
@@ -384,14 +398,57 @@ function ZombieService.armRaid()
 	end
 	running = true
 	print("[ZE] zombies armed:", #pack, "parent=workspace.ZE_Runtime (unscaled)")
+	local hb: RBXScriptConnection? = nil
+	hb = RunService.Heartbeat:Connect(function()
+		if not running then
+			if hb then
+				hb:Disconnect()
+			end
+			return
+		end
+		for _, z in pack do
+			if z.Alive and z.Humanoid.Health > 0 then
+				z.Humanoid:Move(z.DesiredMove)
+			end
+		end
+	end)
 	task.spawn(function()
 		local last = os.clock()
+		local lastLog = 0
 		while running do
 			task.wait(0.2)
 			local now = os.clock()
 			local dt = now - last
 			last = now
 			tick(dt)
+			if now - lastLog >= 5 then
+				lastLog = now
+				local counts: { [string]: number } = {}
+				local inRaid = 0
+				for _, player in Players:GetPlayers() do
+					if RaidService.isInRaid(player) then
+						inRaid += 1
+					end
+				end
+				for _, z in pack do
+					local k = z.State
+					counts[k] = (counts[k] or 0) + 1
+				end
+				local bits = {}
+				for k, count in counts do
+					table.insert(bits, k .. "=" .. tostring(count))
+				end
+				print(
+					"[ZE] zombie status: packed",
+					#pack,
+					"inRaidPlayers",
+					inRaid,
+					table.concat(bits, " ")
+				)
+			end
+		end
+		if hb then
+			hb:Disconnect()
 		end
 	end)
 end

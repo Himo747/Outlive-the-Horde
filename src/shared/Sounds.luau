@@ -13,8 +13,11 @@ Sounds.Makarov = { 9117396996, 9117397684, 9117402631 } :: Bank
 Sounds.SKS = { 9114726432, 9114727096 } :: Bank
 Sounds.AKM = { 9114727327, 9114727096, 9114726432 } :: Bank
 -- Ammo Magazine 3: remove, insert, eject, slide (1.8s). Pistol Clip 2: short load (0.5s).
-Sounds.Reload = 9113104509
-Sounds.ReloadClip = 9117396156
+Sounds.Reload = 9113104509 -- Ammo Magazine 3: remove, insert, eject, slide (1.8s)
+Sounds.ReloadClip = 9117396156 -- Pistol Clip 2: loading (0.5s) = mag-in
+Sounds.ReloadMagOut = 9117396164 -- Pistol Clip 1: loading (1.7s), used as empty mag-out bed
+Sounds.ReloadMagIn = 9117396156
+Sounds.ReloadBolt = 9117396530 -- 9mm handling clicks, used as bolt/slide close
 -- Pistol Handling 1: 9mm grabbing / clicking / ticking (dry fire).
 Sounds.DryFire = 9117396530
 -- Ricochet Metal 1: bullet impact clang. Flesh Hits 2: soft thud.

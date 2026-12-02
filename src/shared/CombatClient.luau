@@ -9,6 +9,8 @@ local Workspace = game:GetService("Workspace")
 
 local CombatFX = require(ReplicatedStorage.Shared.CombatFX)
 local Config = require(ReplicatedStorage.Shared.Config)
+local DebugHud = require(ReplicatedStorage.Shared.DebugHud)
+local InputUtil = require(ReplicatedStorage.Shared.InputUtil)
 local Items = require(ReplicatedStorage.Shared.Items)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -54,6 +56,7 @@ function CombatClient.start()
 	local reloadDur = 0
 	local reloadEmpty = false
 	local wasReloading = false
+	local predictedReloadUntil = 0
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "ZE_CombatHud"
@@ -113,6 +116,23 @@ function CombatClient.start()
 	}) :: Frame
 	Instance.new("UICorner", stamFill).CornerRadius = UDim.new(0, 4)
 
+	local hint = bind(gui, "TextLabel", {
+		BackgroundTransparency = 1,
+		TextColor3 = Color3.fromRGB(200, 200, 190),
+		Font = Enum.Font.GothamMedium,
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.new(1, -20, 1, -72),
+		Size = UDim2.fromOffset(420, 36),
+		Visible = false,
+		Text = "I / G  Inventory    R  Reload    Shift  Sprint    F3  Debug",
+	}) :: TextLabel
+
+	pcall(function()
+		game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	end)
+
 	-- Viewmodel: a simple gun block parented to the camera
 	local view = Instance.new("Model")
 	view.Name = "ZE_Viewmodel"
@@ -151,6 +171,7 @@ function CombatClient.start()
 		local show = inRaidNow() and state.DefId ~= nil
 		ammo.Visible = show
 		cross.Visible = show
+		hint.Visible = show
 		if not show then
 			return
 		end
@@ -279,16 +300,54 @@ function CombatClient.start()
 	ctx.Priority = 1500
 	ctx.Sink = false
 	ctx.Enabled = false
-	ctx.Parent = ReplicatedStorage
+	InputUtil.parentContext(ctx)
 	local reloadAction = action(ctx, "Reload", Enum.KeyCode.R)
 	local primaryAction = action(ctx, "Primary", Enum.KeyCode.One)
 	local secondaryAction = action(ctx, "Secondary", Enum.KeyCode.Two)
 	local sprintAction = action(ctx, "Sprint", Enum.KeyCode.LeftShift)
-	reloadAction.Pressed:Connect(function()
-		if state.Reloading or sprinting or MouseLock.isFree() then
+	local function requestReload(source: string)
+		if not inRaidNow() or state.Reloading or sprinting or MouseLock.isFree() then
 			return
 		end
+		if InputUtil.typing() then
+			return
+		end
+		if not state.DefId then
+			return
+		end
+		if state.Reserve <= 0 then
+			if state.InMag <= 0 then
+				flash("EMPTY  ·  no reserve ammo", Color3.fromRGB(220, 200, 120))
+			else
+				flash("MAG FULL  ·  no reserve", Color3.fromRGB(200, 200, 180))
+			end
+			CombatFX.dryFire(muzzlePos())
+			DebugHud.noteInput("R ignored (" .. source .. ") reserve=" .. tostring(state.Reserve))
+			return
+		end
+		if state.DefId then
+			local def = Items.get(state.DefId)
+			if def and def.MagSize and state.InMag >= def.MagSize then
+				flash("MAG FULL", Color3.fromRGB(200, 200, 180))
+				DebugHud.noteInput("R ignored, mag full")
+				return
+			end
+		end
+		DebugHud.noteInput("Reload via " .. source)
+		-- Play the reload sound immediately so a late server State still sounds right.
+		CombatFX.reload(muzzlePos(), state.InMag <= 0)
+		reloadEmpty = state.InMag <= 0
+		local defR = Items.get(state.DefId :: string)
+		reloadDur = if defR then Items.reloadSeconds(defR, reloadEmpty) else 1.6
+		reloadClock = 0
+		wasReloading = true
+		state.Reloading = true
+		predictedReloadUntil = os.clock() + 1
+		refreshAmmo()
 		Remotes.get(Config.Remotes.Combat):FireServer("Reload")
+	end
+	reloadAction.Pressed:Connect(function()
+		requestReload("IAS")
 	end)
 	primaryAction.Pressed:Connect(function()
 		Remotes.get(Config.Remotes.Combat):FireServer("Select", "Primary")
@@ -304,17 +363,31 @@ function CombatClient.start()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, sunk)
-		if sunk or not inRaidNow() then
+		if not inRaidNow() or InputUtil.typing() then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if sunk or MouseLock.isFree() then
+				return
+			end
 			fireHeld = true
 			fireOnce()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+			if sunk or MouseLock.isFree() then
+				return
+			end
 			if not sprinting then
 				ads = true
 				refreshAmmo()
 			end
+		elseif input.KeyCode == Enum.KeyCode.R then
+			requestReload("UIS")
+		elseif input.KeyCode == Enum.KeyCode.One then
+			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Primary")
+		elseif input.KeyCode == Enum.KeyCode.Two then
+			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Secondary")
+		elseif input.KeyCode == Enum.KeyCode.LeftShift then
+			sprintHeld = true
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
@@ -323,10 +396,25 @@ function CombatClient.start()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
 			ads = false
 			refreshAmmo()
+		elseif input.KeyCode == Enum.KeyCode.LeftShift then
+			sprintHeld = false
 		end
 	end)
 
 	RunService.RenderStepped:Connect(function(dt: number)
+		if
+			predictedReloadUntil > 0
+			and os.clock() > predictedReloadUntil
+			and not state.Reloading
+		then
+			-- Server never confirmed the reload (no reserve, not in raid, etc.).
+			predictedReloadUntil = 0
+			state.Reloading = false
+			reloadClock = 0
+			reloadDur = 0
+			wasReloading = false
+			refreshAmmo()
+		end
 		local active = inRaidNow()
 		if active ~= inRaid then
 			inRaid = active
@@ -341,9 +429,11 @@ function CombatClient.start()
 				ammo.Visible = false
 				cross.Visible = false
 				stamBg.Visible = false
+				hint.Visible = false
 			else
 				attachView()
 				refreshAmmo()
+				hint.Visible = true
 			end
 		end
 		if not active then
@@ -438,6 +528,9 @@ function CombatClient.start()
 				then payload.Reserve
 				else state.Reserve
 			state.Reloading = payload.Reloading == true
+			if state.Reloading then
+				predictedReloadUntil = 0
+			end
 			refreshAmmo()
 			attachView()
 		elseif kind == "Shot" and type(payload) == "table" then
