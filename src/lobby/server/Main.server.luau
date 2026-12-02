@@ -1,3 +1,19 @@
 --!strict
--- Lobby server entry. Gameplay lands in later milestones (DESIGN.md).
+-- Lobby entry. Build the courtyard, then start services in dependency order.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage.Shared.Config)
+local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local LobbyService = require(script.Parent.LobbyService)
+local MapBuilder = require(script.Parent.MapBuilder)
+local PartyService = require(script.Parent.PartyService)
+local ProfileService = require(script.Parent.ProfileService)
+
+for _, name in Config.Remotes :: { [string]: string } do
+	Remotes.get(name)
+end
+
+MapBuilder.build(workspace)
+ProfileService.start()
+LobbyService.start()
+PartyService.start()
 print("[ZE] lobby server started")

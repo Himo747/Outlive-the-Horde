@@ -1,0 +1,216 @@
+--!strict
+-- Item definitions. All money is integer roubles. Sizes are stash-grid cells.
+local Items = {}
+
+export type Slot =
+	"Backpack"
+	| "Armor"
+	| "Clothing"
+	| "Primary"
+	| "Secondary"
+	| "Ammo"
+	| "Meds"
+	| "None"
+
+export type Def = {
+	Id: string,
+	Name: string,
+	W: number,
+	H: number,
+	StackMax: number,
+	Slot: Slot,
+	Buy: number, -- 0 = not sold in the vendor
+	Sell: number,
+	Desc: string,
+	Color: { number }, -- RGB 0..255, for the stash tile
+	Caliber: string?, -- ammo and guns
+	MagSize: number?, -- guns
+	Damage: number?, -- guns, body shot
+	Insure: number, -- insurance premium (paid in the lobby before a raid)
+}
+
+Items.Order = {
+	"SchoolBag",
+	"QuiltedJacket",
+	"FlakVest",
+	"Makarov",
+	"SKS",
+	"Ammo9x18",
+	"Ammo762x39",
+	"Bandage",
+	"Medkit",
+	"Bread",
+	"AntiqueWatch",
+}
+
+Items.Defs = {
+	SchoolBag = {
+		Id = "SchoolBag",
+		Name = "School bag",
+		W = 2,
+		H = 3,
+		StackMax = 1,
+		Slot = "Backpack",
+		Buy = 4000,
+		Sell = 1200,
+		Desc = "A worn backpack. Wear it on a run to carry loot.",
+		Color = { 70, 80, 60 },
+		Insure = 400,
+	},
+	QuiltedJacket = {
+		Id = "QuiltedJacket",
+		Name = "Quilted jacket",
+		W = 2,
+		H = 2,
+		StackMax = 1,
+		Slot = "Clothing",
+		Buy = 2500,
+		Sell = 700,
+		Desc = "Vatnik coat. Keeps the wind off; almost no protection.",
+		Color = { 90, 95, 100 },
+		Insure = 250,
+	},
+	FlakVest = {
+		Id = "FlakVest",
+		Name = "Flak vest",
+		W = 2,
+		H = 2,
+		StackMax = 1,
+		Slot = "Armor",
+		Buy = 12000,
+		Sell = 4000,
+		Desc = "Old plates. Cuts some bullet and zombie damage.",
+		Color = { 55, 58, 48 },
+		Insure = 1500,
+	},
+	Makarov = {
+		Id = "Makarov",
+		Name = "Makarov PM",
+		W = 2,
+		H = 1,
+		StackMax = 1,
+		Slot = "Secondary",
+		Buy = 6000,
+		Sell = 2000,
+		Desc = "9x18 pistol. Sidearm.",
+		Color = { 40, 42, 45 },
+		Caliber = "9x18",
+		MagSize = 8,
+		Damage = 28,
+		Insure = 800,
+	},
+	SKS = {
+		Id = "SKS",
+		Name = "SKS",
+		W = 5,
+		H = 1,
+		StackMax = 1,
+		Slot = "Primary",
+		Buy = 22000,
+		Sell = 8000,
+		Desc = "7.62x39 carbine. Your first long gun.",
+		Color = { 50, 42, 32 },
+		Caliber = "762x39",
+		MagSize = 10,
+		Damage = 48,
+		Insure = 2500,
+	},
+	Ammo9x18 = {
+		Id = "Ammo9x18",
+		Name = "9x18 mm",
+		W = 1,
+		H = 1,
+		StackMax = 32,
+		Slot = "Ammo",
+		Buy = 320, -- per stack of 32, shop sells full stacks
+		Sell = 8, -- per round
+		Desc = "Makarov ammunition.",
+		Color = { 160, 150, 80 },
+		Caliber = "9x18",
+		Insure = 0,
+	},
+	Ammo762x39 = {
+		Id = "Ammo762x39",
+		Name = "7.62x39 mm",
+		W = 1,
+		H = 1,
+		StackMax = 30,
+		Slot = "Ammo",
+		Buy = 600,
+		Sell = 15,
+		Desc = "SKS ammunition.",
+		Color = { 140, 120, 60 },
+		Caliber = "762x39",
+		Insure = 0,
+	},
+	Bandage = {
+		Id = "Bandage",
+		Name = "Bandage",
+		W = 1,
+		H = 1,
+		StackMax = 5,
+		Slot = "Meds",
+		Buy = 400,
+		Sell = 80,
+		Desc = "Stops a bleed. Weak heal.",
+		Color = { 200, 200, 210 },
+		Insure = 0,
+	},
+	Medkit = {
+		Id = "Medkit",
+		Name = "AI-2 kit",
+		W = 1,
+		H = 1,
+		StackMax = 3,
+		Slot = "Meds",
+		Buy = 2500,
+		Sell = 700,
+		Desc = "A proper heal.",
+		Color = { 180, 50, 50 },
+		Insure = 0,
+	},
+	Bread = {
+		Id = "Bread",
+		Name = "Rye bread",
+		W = 1,
+		H = 1,
+		StackMax = 3,
+		Slot = "None",
+		Buy = 150,
+		Sell = 40,
+		Desc = "Fills the pocket. Sells for nearly nothing, but cheap to buy.",
+		Color = { 160, 120, 70 },
+		Insure = 0,
+	},
+	AntiqueWatch = {
+		Id = "AntiqueWatch",
+		Name = "Antique watch",
+		W = 1,
+		H = 1,
+		StackMax = 1,
+		Slot = "None",
+		Buy = 0,
+		Sell = 8000,
+		Desc = "Valuable loot. The vendor will buy it; he does not sell it.",
+		Color = { 180, 150, 50 },
+		Insure = 400,
+	},
+} :: { [string]: Def }
+
+function Items.get(id: string): Def?
+	return Items.Defs[id]
+end
+
+-- Shop lists items the vendor sells (Buy > 0).
+function Items.shopList(): { Def }
+	local list = {}
+	for _, id in Items.Order do
+		local def = Items.Defs[id]
+		if def.Buy > 0 then
+			table.insert(list, def)
+		end
+	end
+	return list
+end
+
+return table.freeze(Items)
