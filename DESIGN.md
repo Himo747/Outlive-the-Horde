@@ -209,3 +209,11 @@ These are deliberately not decided in this doc:
 - [Memory stores](https://create.roblox.com/docs/cloud-services/memory-stores) — optional short-lived RaidSession / matchmaking
 - [Input Action System](https://create.roblox.com/docs/input/input-action-system)
 - [LightingStyle](https://create.roblox.com/docs/lighting) — use instead of deprecated `Lighting.Technology`
+
+## Decisions from Luke (Dec 2, 2026)
+- Death: an insurance option lets you get some brought-in gear back, as long as no one looted your body.
+- Squads are supported.
+- Raids last 30 minutes.
+- Camera is first-person.
+- PC only at launch.
+- Robux shop sells cosmetics only.
