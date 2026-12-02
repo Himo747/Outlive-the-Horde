@@ -736,4 +736,5 @@ Remotes.get(Config.Remotes.Loadout).OnClientEvent
 
 partyList.Text = player.DisplayName
 require(ReplicatedStorage.Shared.RaidHud).start()
+require(ReplicatedStorage.Shared.CombatClient).start()
 print("[ZE] lobby client started")

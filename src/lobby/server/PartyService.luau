@@ -97,6 +97,14 @@ local function leave(userId: number)
 	push(userId)
 end
 
+function PartyService.getLeaderId(player: Player): number
+	local party = partyOf(player.UserId)
+	if party then
+		return party.Leader
+	end
+	return player.UserId
+end
+
 function PartyService.getMembers(player: Player): { Player }
 	local party = partyOf(player.UserId)
 	local list = {}

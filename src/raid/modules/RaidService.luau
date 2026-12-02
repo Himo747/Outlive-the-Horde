@@ -38,6 +38,7 @@ export type Member = {
 	Looted: { string },
 	RaidId: string,
 	Sandbox: boolean,
+	PartyId: number,
 }
 
 type Raid = {
@@ -63,6 +64,19 @@ end
 
 function RaidService.isRunning(): boolean
 	return raid ~= nil and raid.Running
+end
+
+function RaidService.getMember(player: Player): Member?
+	local r = raid
+	if not r then
+		return nil
+	end
+	return r.Members[player]
+end
+
+function RaidService.getFolder(): Folder?
+	local r = raid
+	return if r then r.Folder else nil
 end
 
 local function notify(player: Player, text: string)
@@ -336,6 +350,7 @@ function RaidService.begin(
 			Looted = {},
 			RaidId = opts.RaidId,
 			Sandbox = opts.Sandbox == true,
+			PartyId = if rec then rec.PartyId else player.UserId,
 		}
 		r.Members[player] = member
 		player:SetAttribute("ZE_InRaid", true)
@@ -432,6 +447,7 @@ function RaidService.beginSandbox(players: { Player }, inPlace: boolean)
 			Status = "Pending",
 			Looted = {},
 			StashRevision = 0,
+			PartyId = player.UserId,
 		}
 	end
 	RaidService.begin(

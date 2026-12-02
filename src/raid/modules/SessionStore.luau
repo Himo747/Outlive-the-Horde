@@ -20,6 +20,7 @@ export type PlayerRecord = {
 	Status: Status,
 	Looted: { string },
 	StashRevision: number,
+	PartyId: number,
 }
 
 export type Session = {

@@ -1,5 +1,7 @@
 *.rbxl
 *.rbxlx
 sourcemap.json
+sourcemap-raid.json
+sourcemap*.json
 sourcemap.*.json
 .DS_Store

@@ -58,6 +58,7 @@ local Grid = loadShared("Grid")
 local ProfileSchema = loadShared("ProfileSchema")
 local RaidLayout = loadShared("RaidLayout")
 local RaidOutcome = loadShared("RaidOutcome")
+local CombatMath = loadShared("CombatMath")
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -276,6 +277,54 @@ do
 		"profile: mail drops duplicates already in the stash",
 		#dirty.Mail == 1 and dirty.Mail[1].InstId == "mail1"
 	)
+end
+
+-- ── Combat math ──
+do
+	-- Axis-aligned 2x2x2 box at the origin. A ray from z=-10 along +Z should hit at t=9.
+	local t = CombatMath.rayAabb(0, 0, -10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 2, 2, 100)
+	check("combat: ray hits a box in front", t ~= nil and math.abs((t :: number) - 9) < 1e-4)
+	local miss = CombatMath.rayAabb(5, 0, -10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 2, 2, 100)
+	check("combat: ray misses a box to the side", miss == nil)
+	local boxes = {
+		{
+			Id = "far",
+			Kind = "Body",
+			Cf = { X = 0, Y = 0, Z = 20, RX = 0, RY = 0, RZ = 0 },
+			Size = { X = 2, Y = 2, Z = 2 },
+		},
+		{
+			Id = "near",
+			Kind = "Body",
+			Cf = { X = 0, Y = 0, Z = 8, RX = 0, RY = 0, RZ = 0 },
+			Size = { X = 2, Y = 2, Z = 2 },
+		},
+		{
+			Id = "near",
+			Kind = "Head",
+			Cf = { X = 0, Y = 0, Z = 8, RX = 0, RY = 0, RZ = 0 },
+			Size = { X = 2, Y = 2, Z = 2 },
+		},
+	}
+	local hit = CombatMath.firstHit(0, 0, 0, 0, 0, 1, 100, boxes)
+	check(
+		"combat: firstHit is the closer head",
+		hit ~= nil and hit.Id == "near" and hit.Kind == "Head"
+	)
+	local sx, sy, sz = CombatMath.spread(0, 0, -1, 0, 0.5, 0.5)
+	check(
+		"combat: zero spread keeps the direction",
+		math.abs(sx) < 1e-6 and math.abs(sy) < 1e-6 and math.abs(sz + 1) < 1e-6
+	)
+	check(
+		"combat: armor reduces body more than head",
+		CombatMath.armorMul(true, "Body") < CombatMath.armorMul(true, "Head")
+	)
+	check(
+		"items: three guns",
+		Items.get("Makarov") ~= nil and Items.get("SKS") ~= nil and Items.get("AKM") ~= nil
+	)
+	check("items: AKM is automatic", Items.get("AKM").Automatic == true)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

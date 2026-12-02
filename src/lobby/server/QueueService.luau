@@ -18,6 +18,7 @@ local LobbyService = require(script.Parent.LobbyService)
 local Notify = require(script.Parent.Notify)
 local PartyService = require(script.Parent.PartyService)
 local ProfileService = require(script.Parent.ProfileService)
+local CombatService = require(script.Parent.RaidModules.CombatService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
@@ -183,6 +184,7 @@ local function launch(players: { Player })
 			Status = "Pending",
 			Looted = {},
 			StashRevision = profile.StashRevision,
+			PartyId = PartyService.getLeaderId(player),
 		}
 		records[player] = rec
 		sessionPlayers[SessionStore.uid(player.UserId)] = rec
@@ -206,6 +208,7 @@ local function launch(players: { Player })
 		end
 		Notify.all("Raid starting (Studio in-place). Walk the town and hold a green extract.")
 		RaidService.begin(players, { RaidId = raidId, InPlace = true, Records = records })
+		CombatService.armRaid()
 		launched = false
 		pushState()
 		return
@@ -294,6 +297,7 @@ end
 function QueueService.start()
 	Remotes.get(Config.Remotes.Queue)
 	Remotes.get(Config.Remotes.Raid)
+	CombatService.start()
 
 	RaidService.configure({
 		getProfile = ProfileService.get,

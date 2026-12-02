@@ -24,6 +24,11 @@ local Config = {
 		-- Paid in the lobby. Insured items return after the raid if nobody looted them off your body.
 		ReturnDelaySeconds = 0, -- immediate on raid commit for v1
 	},
+	Combat = {
+		MaxRewind = 0.3, -- lag compensation window (seconds)
+		MaxOriginDelta = 8, -- studs; fire origin must be near the shooter's head
+		DefaultRange = 400,
+	},
 	Shop = {},
 	Save = {
 		StoreName = "ZE_ProfileV1",

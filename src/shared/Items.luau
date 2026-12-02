@@ -26,6 +26,14 @@ export type Def = {
 	Caliber: string?, -- ammo and guns
 	MagSize: number?, -- guns
 	Damage: number?, -- guns, body shot
+	FireDelay: number?, -- seconds between shots
+	SpreadHip: number?, -- degrees
+	SpreadAds: number?,
+	RecoilPitch: number?,
+	Automatic: boolean?,
+	Range: number?,
+	HeadMul: number?,
+	ReloadSeconds: number?,
 	Insure: number, -- insurance premium (paid in the lobby before a raid)
 }
 
@@ -35,6 +43,7 @@ Items.Order = {
 	"FlakVest",
 	"Makarov",
 	"SKS",
+	"AKM",
 	"Ammo9x18",
 	"Ammo762x39",
 	"Bandage",
@@ -97,6 +106,14 @@ Items.Defs = {
 		Caliber = "9x18",
 		MagSize = 8,
 		Damage = 28,
+		FireDelay = 0.2,
+		SpreadHip = 1.6,
+		SpreadAds = 0.5,
+		RecoilPitch = 0.8,
+		Automatic = false,
+		Range = 180,
+		HeadMul = 2,
+		ReloadSeconds = 1.6,
 		Insure = 800,
 	},
 	SKS = {
@@ -113,7 +130,39 @@ Items.Defs = {
 		Caliber = "762x39",
 		MagSize = 10,
 		Damage = 48,
+		FireDelay = 0.25,
+		SpreadHip = 2.2,
+		SpreadAds = 0.45,
+		RecoilPitch = 1.1,
+		Automatic = false,
+		Range = 350,
+		HeadMul = 2,
+		ReloadSeconds = 2.2,
 		Insure = 2500,
+	},
+	AKM = {
+		Id = "AKM",
+		Name = "AKM",
+		W = 5,
+		H = 2,
+		StackMax = 1,
+		Slot = "Primary",
+		Buy = 38000,
+		Sell = 14000,
+		Desc = "7.62x39 assault rifle. Automatic.",
+		Color = { 45, 48, 40 },
+		Caliber = "762x39",
+		MagSize = 30,
+		Damage = 42,
+		FireDelay = 0.1,
+		SpreadHip = 3.0,
+		SpreadAds = 1.1,
+		RecoilPitch = 1.4,
+		Automatic = true,
+		Range = 320,
+		HeadMul = 1.8,
+		ReloadSeconds = 2.4,
+		Insure = 4000,
 	},
 	Ammo9x18 = {
 		Id = "Ammo9x18",
