@@ -2,14 +2,14 @@
 
 This repo is **two places in one Universe**: a lobby and a raid. They share `src/shared`. See DESIGN.md for the plan.
 
-Repo: https://github.com/Himo747/zombie-extraction (private).
+Repo: https://github.com/Himo747/Outlive-the-Horde (public).
 
 After you clone (once):
 
 ```
 cd $HOME\Documents
-git clone https://github.com/Himo747/zombie-extraction.git
-cd zombie-extraction
+git clone https://github.com/Himo747/Outlive-the-Horde.git
+cd Outlive-the-Horde
 ```
 
 If `rojo` is not on your PATH, copy the Rojo setup you already use for the gas station game, or install [Rokit](https://github.com/rojo-rbx/rokit) and run `rokit install` in this folder (`rokit.toml` pins Rojo 7.7.1).
@@ -17,7 +17,7 @@ If `rojo` is not on your PATH, copy the Rojo setup you already use for the gas s
 ## Start a session (lobby) — this is the usual way to play in Studio
 
 ```
-cd $HOME\Documents\zombie-extraction
+cd $HOME\Documents\Outlive-the-Horde
 git pull
 .\rojo serve
 ```
@@ -34,7 +34,7 @@ Studio-only shortcuts:
 ## Start a session (raid place, optional)
 
 ```
-cd $HOME\Documents\zombie-extraction
+cd $HOME\Documents\Outlive-the-Horde
 git pull
 .\rojo serve raid.project.json
 ```
@@ -46,7 +46,7 @@ Open a **separate** Studio place, Connect, Play. This is a **sandbox raid**: you
 Open a second PowerShell window:
 
 ```
-cd $HOME\Documents\zombie-extraction
+cd $HOME\Documents\Outlive-the-Horde
 git pull
 ```
 

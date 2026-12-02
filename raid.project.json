@@ -1,5 +1,5 @@
 {
-  "name": "zombie-extraction-raid",
+  "name": "outlive-the-horde-raid",
   "tree": {
     "$className": "DataModel",
     "ReplicatedStorage": {
