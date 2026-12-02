@@ -55,6 +55,24 @@ RaidLayout.Houses = {
 	{ Kind = "Dacha", X = 130, Z = -140, SX = 20, SZ = 16, Yaw = 0.5 },
 } :: { House }
 
+-- Zombie start points: yards and streets, kept off the extracts and out of house interiors.
+RaidLayout.ZombieSpawns = {
+	{ X = -160, Z = -60 },
+	{ X = -150, Z = 80 },
+	{ X = -50, Z = 160 },
+	{ X = 50, Z = 160 },
+	{ X = 160, Z = 50 },
+	{ X = 170, Z = -90 },
+	{ X = 40, Z = -160 },
+	{ X = -70, Z = -170 },
+	{ X = 0, Z = 50 },
+	{ X = -30, Z = 0 },
+	{ X = 90, Z = 0 },
+	{ X = -160, Z = 0 },
+} :: { Vec }
+
+RaidLayout.MinZombieSpacing = 30
+
 function RaidLayout.spacingOk(spawns: { Vec }, minDist: number): boolean
 	for i = 1, #spawns do
 		for j = i + 1, #spawns do

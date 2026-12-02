@@ -292,7 +292,7 @@ function CombatClient.start()
 			end
 			refreshAmmo()
 			local k = payload.Kind
-			if k == "Player" or k == "Dummy" then
+			if k == "Player" or k == "Dummy" or k == "Zombie" then
 				local dmg = if type(payload.Damage) == "number" then payload.Damage else 0
 				flash(
 					(if payload.Head then "HEAD  " else "") .. tostring(dmg),

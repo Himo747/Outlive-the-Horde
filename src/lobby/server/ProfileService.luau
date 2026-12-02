@@ -41,6 +41,7 @@ local function snapshot(profile: ProfileSchema.Profile): any
 		StashRevision = profile.StashRevision,
 		Mail = profile.Mail,
 		Raid = profile.Raid,
+		PendingInsurance = profile.PendingInsurance,
 	}
 end
 

@@ -34,6 +34,8 @@ export type Def = {
 	Range: number?,
 	HeadMul: number?,
 	ReloadSeconds: number?,
+	InnerW: number?, -- backpack carry grid
+	InnerH: number?,
 	Insure: number, -- insurance premium (paid in the lobby before a raid)
 }
 
@@ -64,6 +66,8 @@ Items.Defs = {
 		Sell = 1200,
 		Desc = "A worn backpack. Wear it on a run to carry loot.",
 		Color = { 70, 80, 60 },
+		InnerW = 4,
+		InnerH = 5,
 		Insure = 400,
 	},
 	QuiltedJacket = {
@@ -248,6 +252,17 @@ Items.Defs = {
 
 function Items.get(id: string): Def?
 	return Items.Defs[id]
+end
+
+-- Carry grid from an equipped backpack; pockets (2x2) if you brought none.
+function Items.carrySize(defId: string?): (number, number)
+	if defId then
+		local def = Items.get(defId)
+		if def and def.InnerW and def.InnerH then
+			return def.InnerW, def.InnerH
+		end
+	end
+	return 2, 2
 end
 
 -- Shop lists items the vendor sells (Buy > 0).

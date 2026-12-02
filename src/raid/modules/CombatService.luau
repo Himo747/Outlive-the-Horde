@@ -179,6 +179,21 @@ function CombatService.equip(player: Player)
 	push(player)
 end
 
+local function zombieOf(inst: Instance): Humanoid?
+	local cur: Instance? = inst
+	while cur do
+		if cur:HasTag(Config.Tags.Zombie) then
+			if cur:IsA("Model") then
+				return cur:FindFirstChildOfClass("Humanoid")
+			end
+			local model = cur:FindFirstAncestorOfClass("Model")
+			return if model then model:FindFirstChildOfClass("Humanoid") else nil
+		end
+		cur = cur.Parent
+	end
+	return nil
+end
+
 local function dummyHit(part: BasePart, damage: number, _head: boolean): boolean
 	local root = part
 	if not part:HasTag(Config.Tags.Dummy) then
@@ -369,7 +384,12 @@ local function fire(player: Player, payload: any)
 			isHead = inst.Name == "Head"
 			damage = def.Damage * (if isHead then (def.HeadMul or 2) else 1)
 			damage = math.max(1, math.floor(damage + 0.5))
-			if dummyHit(inst, damage, isHead) then
+			local zh = zombieOf(inst)
+			if zh and zh.Health > 0 then
+				zh:TakeDamage(damage)
+				kind = "Zombie"
+				name = "Zombie"
+			elseif dummyHit(inst, damage, isHead) then
 				kind = "Dummy"
 				name = "Target"
 			else

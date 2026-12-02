@@ -39,6 +39,7 @@ export type Member = {
 	RaidId: string,
 	Sandbox: boolean,
 	PartyId: number,
+	Carry: Grid.Bag?,
 }
 
 type Raid = {
@@ -79,6 +80,10 @@ function RaidService.getFolder(): Folder?
 	return if r then r.Folder else nil
 end
 
+function RaidService.getHooks(): Hooks?
+	return hooks
+end
+
 local function notify(player: Player, text: string)
 	local h = hooks
 	if h then
@@ -86,6 +91,38 @@ local function notify(player: Player, text: string)
 	else
 		Remotes.get(Config.Remotes.Notify):FireClient(player, text)
 	end
+end
+
+function RaidService.tell(player: Player, text: string)
+	notify(player, text)
+end
+
+function RaidService.advanceQuest(player: Player, event: string)
+	local h = hooks
+	if h then
+		h.advance(player, event)
+	end
+end
+
+function RaidService.getMemberByUserId(userId: number): Member?
+	local r = raid
+	if not r then
+		return nil
+	end
+	for _, member in r.Members do
+		if member.UserId == userId then
+			return member
+		end
+	end
+	return nil
+end
+
+local dropHandler: ((Member) -> ())? = nil
+local closeHandler: ((string) -> ())? = nil
+
+function RaidService.setLootHooks(drop: (Member) -> (), close: (string) -> ())
+	dropHandler = drop
+	closeHandler = close
 end
 
 local function pushHud(player: Player, payload: any)
@@ -146,14 +183,22 @@ local function applyOutcome(profile: ProfileSchema.Profile, member: Member, kind
 	if kind == "Extract" then
 		profile.Gear = SessionStore.cloneGear(member.Gear) :: { Grid.Entry }
 		profile.Loadout = member.Loadout
+		if member.Carry and #member.Carry.Items > 0 then
+			profile.Mail = RaidOutcome.deposit(profile.Stash, profile.Mail, member.Carry.Items)
+		end
+		profile.PendingInsurance = nil
 		profile.Stats.Extracts += 1
 	else
-		local result = RaidOutcome.resolve(member.Gear, member.Insured, member.Looted, kind)
-		profile.Mail = RaidOutcome.deposit(profile.Stash, profile.Mail, result.Returned)
+		-- Insurance is settled when the raid closes (body bags can still be looted).
 		profile.Gear = {}
 		profile.Loadout = ProfileSchema.emptyLoadout()
 		if kind == "Death" or kind == "Timeout" then
 			profile.Stats.Deaths += 1
+			if #member.Insured > 0 then
+				profile.PendingInsurance = { RaidId = member.RaidId }
+			else
+				profile.PendingInsurance = nil
+			end
 		end
 	end
 	profile.Stats.Raids += 1
@@ -224,6 +269,9 @@ local function maybeClose()
 		end
 	end
 	r.Running = false
+	if closeHandler then
+		closeHandler(r.Id)
+	end
 	-- Leave the map up for a moment so extracts don't pop the world instantly, then clear in-place.
 	task.delay(4, function()
 		if raid == r and not r.Running then
@@ -252,6 +300,10 @@ local function finish(member: Member, kind: RaidOutcome.Kind, message: string)
 end
 
 local function dropBag(member: Member)
+	if dropHandler then
+		dropHandler(member)
+		return
+	end
 	local r = raid
 	local root = Util.getRoot(member.Player)
 	if not r or not root then
@@ -285,7 +337,7 @@ local function hookDeath(member: Member)
 					member,
 					"Death",
 					if #member.Insured > 0
-						then "You died. Insured gear will return to your stash."
+						then "You died. Insured gear returns after the raid if nobody loots your body."
 						else "You died. The gear you brought is gone."
 				)
 			end)
@@ -351,6 +403,7 @@ function RaidService.begin(
 			RaidId = opts.RaidId,
 			Sandbox = opts.Sandbox == true,
 			PartyId = if rec then rec.PartyId else player.UserId,
+			Carry = nil,
 		}
 		r.Members[player] = member
 		player:SetAttribute("ZE_InRaid", true)
@@ -397,7 +450,7 @@ function RaidService.begin(
 							finish(
 								member,
 								"Extract",
-								"Extracted. Your loadout is back in the lobby."
+								"Extracted. Your loadout and loot are back in the lobby."
 							)
 						end
 					else

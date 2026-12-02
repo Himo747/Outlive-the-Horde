@@ -27,6 +27,7 @@ export type Profile = {
 	StashRevision: number,
 	Mail: { Grid.Entry }, -- insurance / overflow that didn't fit in the stash
 	Raid: { RaidId: string, StartedAt: number, Insured: { string } }?,
+	PendingInsurance: { RaidId: string }?,
 }
 
 ProfileSchema.CURRENT = 1
@@ -86,6 +87,7 @@ function ProfileSchema.default(): Profile
 		StashRevision = 0,
 		Mail = {},
 		Raid = nil,
+		PendingInsurance = nil,
 	}
 end
 
@@ -249,6 +251,13 @@ function ProfileSchema.sanitize(raw: any): Profile
 			StartedAt = whole(raw.Raid.StartedAt, 0, 1e12, 0),
 			Insured = insured,
 		}
+	end
+	if
+		type(raw.PendingInsurance) == "table"
+		and type(raw.PendingInsurance.RaidId) == "string"
+		and #raw.PendingInsurance.RaidId <= 64
+	then
+		out.PendingInsurance = { RaidId = raw.PendingInsurance.RaidId }
 	end
 	out.SchemaVersion = ProfileSchema.CURRENT
 	return out

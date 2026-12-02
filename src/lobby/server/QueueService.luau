@@ -19,6 +19,8 @@ local Notify = require(script.Parent.Notify)
 local PartyService = require(script.Parent.PartyService)
 local ProfileService = require(script.Parent.ProfileService)
 local CombatService = require(script.Parent.RaidModules.CombatService)
+local LootService = require(script.Parent.RaidModules.LootService)
+local ZombieService = require(script.Parent.RaidModules.ZombieService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
@@ -79,6 +81,7 @@ local function recover(player: Player, profile: ProfileSchema.Profile)
 	end
 	local flag = profile.Raid
 	if not flag then
+		LootService.trySettlePending(player, profile)
 		-- Still try to flush mail into the stash.
 		if #profile.Mail > 0 then
 			profile.Mail = RaidOutcome.deposit(profile.Stash, {}, profile.Mail)
@@ -88,6 +91,7 @@ local function recover(player: Player, profile: ProfileSchema.Profile)
 	end
 	local session = SessionStore.read(flag.RaidId)
 	local rec = if session then session.Players[SessionStore.uid(player.UserId)] else nil
+	LootService.trySettlePending(player, profile)
 	if rec == nil or rec.Status == "Pending" or rec.Status == "Recovered" then
 		-- Teleport never started (or we already restored). Put the loadout back.
 		if rec then
@@ -209,6 +213,8 @@ local function launch(players: { Player })
 		Notify.all("Raid starting (Studio in-place). Walk the town and hold a green extract.")
 		RaidService.begin(players, { RaidId = raidId, InPlace = true, Records = records })
 		CombatService.armRaid()
+		LootService.armRaid()
+		ZombieService.armRaid()
 		launched = false
 		pushState()
 		return
@@ -298,6 +304,8 @@ function QueueService.start()
 	Remotes.get(Config.Remotes.Queue)
 	Remotes.get(Config.Remotes.Raid)
 	CombatService.start()
+	LootService.start()
+	ZombieService.start()
 
 	RaidService.configure({
 		getProfile = ProfileService.get,
@@ -367,6 +375,18 @@ function QueueService.start()
 			-- countdown loop already pushes. A quiet refresh is still useful.
 			if not counting then
 				pushState()
+			end
+		end
+	end)
+
+	task.spawn(function()
+		while true do
+			task.wait(5)
+			for _, player in Players:GetPlayers() do
+				local profile = ProfileService.get(player)
+				if profile and profile.PendingInsurance then
+					LootService.trySettlePending(player, profile)
+				end
 			end
 		end
 	end)

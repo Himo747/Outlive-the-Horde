@@ -205,6 +205,29 @@ local function house(
 		Enum.Material.WoodPlanks
 	)
 	crate:AddTag(Config.Tags.Loot)
+	crate:SetAttribute("LootKind", "Crate")
+	local cabinet = part(
+		m,
+		"Cabinet",
+		Vector3.new(3.2, 3.2, 1.0),
+		cf * CFrame.new(-sx / 4, 2.2, -sz / 2 + 1.2),
+		Color3.fromRGB(70, 64, 56),
+		Enum.Material.Wood
+	)
+	cabinet:AddTag(Config.Tags.Loot)
+	cabinet:SetAttribute("LootKind", if kind == "Shop" then "WeaponBox" else "Cabinet")
+	if kind == "Panel" or kind == "Shop" then
+		local safe = part(
+			m,
+			"Safe",
+			Vector3.new(1.4, 1.6, 1.4),
+			cf * CFrame.new(sx / 4, 1.3, -sz / 2 + 1.4),
+			Color3.fromRGB(50, 52, 56),
+			Enum.Material.Metal
+		)
+		safe:AddTag(Config.Tags.Loot)
+		safe:SetAttribute("LootKind", "Safe")
+	end
 end
 
 local function dummy(parent: Instance, x: number, z: number, origin: Vector3)

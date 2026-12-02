@@ -59,6 +59,7 @@ local ProfileSchema = loadShared("ProfileSchema")
 local RaidLayout = loadShared("RaidLayout")
 local RaidOutcome = loadShared("RaidOutcome")
 local CombatMath = loadShared("CombatMath")
+local LootTables = loadShared("LootTables")
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -325,6 +326,47 @@ do
 		Items.get("Makarov") ~= nil and Items.get("SKS") ~= nil and Items.get("AKM") ~= nil
 	)
 	check("items: AKM is automatic", Items.get("AKM").Automatic == true)
+end
+
+-- ── Loot tables + carry + zombie spawns ──
+do
+	local w, h = Items.carrySize("SchoolBag")
+	check("carry: school bag is 4x5", w == 4 and h == 5)
+	local pw, ph = Items.carrySize(nil)
+	check("carry: pockets are 2x2 without a bag", pw == 2 and ph == 2)
+	check("loot: crate table exists", LootTables.get("Crate") ~= nil)
+	check("loot: safe table exists", LootTables.get("Safe") ~= nil)
+	local i = 0
+	local function zero(): number
+		i += 1
+		return 0
+	end
+	local drops = LootTables.roll("Crate", zero)
+	check("loot: rolls at least one item", #drops >= 1)
+	check("loot: first crate row is bread when rng is 0", drops[1].DefId == "Bread")
+	check("loot: unknown kind is empty", #LootTables.roll("Nope", zero) == 0)
+	local always = LootTables.roll("Crate", function()
+		return 0.999
+	end)
+	check("loot: high rng still returns a known def", Items.get(always[1].DefId) ~= nil)
+	check("zombies: enough spawn points", #RaidLayout.ZombieSpawns >= 10)
+	check(
+		"zombies: spawn points are spaced",
+		RaidLayout.spacingOk(RaidLayout.ZombieSpawns, RaidLayout.MinZombieSpacing)
+	)
+	local far = true
+	for _, z in RaidLayout.ZombieSpawns do
+		if not RaidLayout.inside(z.X, z.Z) then
+			far = false
+		end
+		for _, ex in RaidLayout.Extracts do
+			local dx, dz = z.X - ex.X, z.Z - ex.Z
+			if dx * dx + dz * dz < 35 * 35 then
+				far = false
+			end
+		end
+	end
+	check("zombies: spawns in bounds and off extracts", far)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

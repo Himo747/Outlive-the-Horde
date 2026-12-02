@@ -1,6 +1,8 @@
 # Daily Studio commands (Windows PowerShell)
 
-This repo is **two places in one Universe**: a lobby and a raid. They share `src/shared`. See DESIGN.md for the plan. There is no gameplay yet.
+This repo is **two places in one Universe**: a lobby and a raid. They share `src/shared`. See DESIGN.md for the plan.
+
+Repo: https://github.com/Himo747/zombie-extraction (private).
 
 After you clone (once):
 
@@ -12,7 +14,7 @@ cd zombie-extraction
 
 If `rojo` is not on your PATH, copy the Rojo setup you already use for the gas station game, or install [Rokit](https://github.com/rojo-rbx/rokit) and run `rokit install` in this folder (`rokit.toml` pins Rojo 7.7.1).
 
-## Start a session (lobby)
+## Start a session (lobby) — this is the usual way to play in Studio
 
 ```
 cd $HOME\Documents\zombie-extraction
@@ -20,9 +22,16 @@ git pull
 .\rojo serve
 ```
 
-That serves `default.project.json` (the lobby). Open the **lobby** place in Roblox Studio, click **Connect** in the Rojo plugin, and press Play.
+That serves `default.project.json` (the lobby). Open a blank or lobby place in Roblox Studio, click **Connect** in the Rojo plugin, and press Play.
 
-## Start a session (raid)
+**You do not need to publish a Universe to test the loop in Studio.** `Config.PlaceIds` are still `0`. The lobby runs an **in-place raid**: after the countdown the character is moved to a grey Russian town about 2800 studs away (fenced so you can't walk back), and extract/death drops you back on the courtyard spawn. Profiles, insurance, loot, and quests all commit in this same Play session.
+
+Studio-only shortcuts:
+
+- Queue countdown is **8 seconds** (live will be 120). See `Config.Queue.StudioCountdownSeconds`.
+- If API Services are off (typical for an unpublished place), profiles are **in-memory**. The cash HUD shows "not saved". Stopping Play wipes the stash; enable API Services and publish if you want DataStores.
+
+## Start a session (raid place, optional)
 
 ```
 cd $HOME\Documents\zombie-extraction
@@ -30,7 +39,7 @@ git pull
 .\rojo serve raid.project.json
 ```
 
-Open the **raid** place in Studio, Connect, Play.
+Open a **separate** Studio place, Connect, Play. This is a **sandbox raid**: you spawn in the town with a virtual Makarov so you can shoot, loot, and fight zombies. Extract/death **do not** write a lobby profile. Use the lobby in-place path above to test stash commits.
 
 ## Get an update while Rojo is running
 
@@ -48,8 +57,61 @@ Rojo picks it up automatically. If the update changed `default.project.json`, `l
 1. Stop the game in Studio.
 2. Click Disconnect in the Rojo plugin.
 3. Press Ctrl+C in the Rojo window.
-4. Save the place (Ctrl+S). That saves things you built by hand (maps, lighting, inserted assets).
+4. Save the place (Ctrl+S). That saves things you built by hand (maps, lighting, inserted assets). The greybox maps are built at runtime, so a blank place is fine.
 
-## Creator Hub (once, when you are ready to actually play teleports)
+---
 
-Create a Universe with two Places (Lobby and Raid), then put the Place IDs in `src/shared/Config.luau`. Enable Studio access to API Services when DataStores go in (M1).
+## How to test (lobby Play Solo)
+
+Camera is locked first-person. All of this is server-checked; the UI only sends requests.
+
+### M1 — lobby
+
+1. You spawn in a grey panel-block courtyard (overcast light). The cash HUD should show **5000 ₽** and a tutorial quest.
+2. **Talk** to the quartermaster (mannequin labeled QUARTERMASTER). Quest advances.
+3. **Open the stash** (metal cage). Drag items, press **R** to rotate a held item. Esc closes.
+4. **Buy** something from the VENDOR (even bread). Right-click a stash item at the vendor to sell.
+5. **Gear-up bench**: right-click stash items to equip (backpack, clothing, Makarov, ammo, meds). Confirm loadout — a backpack is required. Optionally click **Insure loadout** (premium is charged when the raid actually starts, if you can afford it).
+6. **Party** (multi-client / local server): type a name in the party box and Invite; the other player Accepts. Max 4. Session-only, not saved.
+7. Walk onto the **yellow queue pad**. The quest should advance. The HUD shows `QUEUE n/20 · press Start on the pad`.
+
+### M2 — queue + raid
+
+1. Stand on the pad and use the proximity prompt **Start raid countdown**. The 2-minute countdown (8s in Studio) starts only then, not when you walk in. Leave the pad to drop out; if the pad empties, the countdown cancels. Max 20. Squadmates not on the pad stay behind and get a toast.
+2. When it hits 0 you are moved to the **raid town** (houses, roads, two green EXTRACT pads, a 30:00 timer). Spawns are spread around the edge.
+3. Walk into a green extract and **stand still for 8 seconds**. You return to the courtyard. Equipped loadout (and any loot, see M4) is committed back. Death (or the 30-minute timeout) drops a body bag; uninsured brought gear is lost; insured gear returns **after the raid ends** if nobody looted those items off the bag.
+4. Tutorial steps Raid and Extract complete on this path (Loot completes when you search a container).
+
+### M3 — guns (raid only)
+
+1. Equip the **Makarov** and **9x18 ammo** at the bench (and a backpack), then enter a raid. The vendor also sells an **SKS** and an **AKM** if you have the roubles.
+2. **Left click** fire, **right click** hold ADS (tighter spread, FOV tightens, viewmodel pulls in). **R** reloads. **1** / **2** switch primary / secondary. Ammo HUD is bottom-right (`7/24`). Empty mag flashes EMPTY.
+3. The square in town has three red **TARGET** dummies — shoot them until they say DOWN. Hits show a damage number (HEAD if a headshot). A flak vest reduces incoming player damage.
+4. PvP is **on in the raid**, **off in the lobby**. Squadmates are not damaged (`FriendlyFire` is false). Shots are validated on the server (mag, rate, origin near your head, lag compensation on other players).
+
+### M4 — loot and zombies
+
+1. Houses have a **crate**, a **cabinet**, and (in panel flats / the shop) a **safe**. Hold **Search**. The server rolls the table on first open. Click **Take** to move an item into your pack (school bag is a 4×5 grid; no bag is 2×2 pockets). "No room in your pack" if it won't fit.
+2. **Extract** with loot: those items appear in the lobby stash (or Mail if the stash is full — reopen the stash to flush mail).
+3. **Zombies** (green-grey figures) wander the streets, chase when you get close, and melee on a cooldown. Shoot them; they go down. They only attack players who are in the raid.
+4. A dead player's **body bag** can be searched the same way. Taking an **insured** item off a bag means that item will not come back to them.
+
+---
+
+## Creator Hub (only when you want real teleports)
+
+Until Place IDs are set, Studio always uses the in-place fallback (or the raid sandbox if you serve `raid.project.json`).
+
+When you are ready to teleport between real places:
+
+1. Create a **Universe** with two Places (Lobby and Raid).
+2. Put the Place IDs in `src/shared/Config.luau` (`PlaceIds.Lobby` and `PlaceIds.Raid`).
+3. Enable **Studio access to API Services** so DataStores persist profiles (`ZE_ProfileV1`) and raid sessions (`ZE_RaidSessionV1`).
+4. Publish both places. The lobby will `TeleportAsync` the pad party to a reserved raid server (`TeleportOptions.ReservedServerId` = a new GUID). Teleport data is only a `RaidId` hint; loadouts live in the RaidSession store.
+5. Live countdown is 120 seconds. If a teleport fails, loadouts are returned.
+
+You do **not** need this to develop or to walk the full M1–M4 loop in Studio.
+
+## Checks (optional, same as the gas station repo)
+
+From the repo folder, if you have the toolchain: `./check.sh` (stylua, luau-lsp strict, selene, both places build, lune unit tests).

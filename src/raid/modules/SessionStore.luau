@@ -21,6 +21,7 @@ export type PlayerRecord = {
 	Looted: { string },
 	StashRevision: number,
 	PartyId: number,
+	InsuranceSettled: boolean?,
 }
 
 export type Session = {

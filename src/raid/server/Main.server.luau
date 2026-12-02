@@ -9,6 +9,8 @@ local RunService = game:GetService("RunService")
 local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local CombatService = require(script.Parent.RaidModules.CombatService)
+local LootService = require(script.Parent.RaidModules.LootService)
+local ZombieService = require(script.Parent.RaidModules.ZombieService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
@@ -57,6 +59,8 @@ local function startFromSession(raidId: string, players: { Player }): boolean
 	SessionStore.write(session)
 	RaidService.begin(present, { RaidId = raidId, InPlace = false, Records = records })
 	CombatService.armRaid()
+	LootService.armRaid()
+	ZombieService.armRaid()
 	return true
 end
 
@@ -68,7 +72,13 @@ local function startSandbox()
 	print("[ZE] raid sandbox (no RaidSession). Extract/death will not write a lobby profile.")
 	RaidService.beginSandbox(Players:GetPlayers(), false)
 	CombatService.armRaid()
+	LootService.armRaid()
+	ZombieService.armRaid()
 end
+
+CombatService.start()
+LootService.start()
+ZombieService.start()
 
 task.spawn(function()
 	-- Give arriving teleports a moment to show up, then decide.
@@ -109,5 +119,4 @@ Players.PlayerAdded:Connect(function(player: Player)
 	end
 end)
 
-CombatService.start()
 print("[ZE] raid server started")

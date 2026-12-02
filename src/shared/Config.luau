@@ -29,6 +29,18 @@ local Config = {
 		MaxOriginDelta = 8, -- studs; fire origin must be near the shooter's head
 		DefaultRange = 400,
 	},
+	Loot = {
+		SearchHold = 0.6,
+	},
+	Zombie = {
+		MaxActive = 16,
+		AggroRange = 70,
+		AttackRange = 5,
+		Damage = 18,
+		Cooldown = 1.4,
+		WalkSpeed = 12,
+		SleepRange = 140,
+	},
 	Shop = {},
 	Save = {
 		StoreName = "ZE_ProfileV1",
@@ -46,6 +58,7 @@ local Config = {
 		Party = "ZE_Party", -- client -> server: Invite | Accept | Decline | Leave
 		Queue = "ZE_Queue", -- client -> server: Start | and server -> client state
 		Raid = "ZE_Raid", -- server -> client: raid HUD (timer, extract, outcome)
+		Loot = "ZE_Loot", -- client -> server: Take | Close ; server -> client Open/State
 		Open = "ZE_Open", -- server -> client: which station UI to open
 		Combat = "ZE_Combat", -- M3: fire requests / hit confirmations
 	},
@@ -61,6 +74,7 @@ local Config = {
 		RaidSpawn = "ZE_RaidSpawn",
 		Dummy = "ZE_Dummy",
 		BodyBag = "ZE_BodyBag",
+		Zombie = "ZE_Zombie",
 	},
 	InteractDistance = 10,
 }

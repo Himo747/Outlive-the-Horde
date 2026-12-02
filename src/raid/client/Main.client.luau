@@ -11,4 +11,5 @@ player.CameraMode = Enum.CameraMode.LockFirstPerson
 
 RaidHud.start()
 CombatClient.start()
+require(ReplicatedStorage.Shared.LootClient).start()
 print("[ZE] raid client started")
