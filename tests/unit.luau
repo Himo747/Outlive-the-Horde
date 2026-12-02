@@ -60,6 +60,9 @@ local RaidLayout = loadShared("RaidLayout")
 local RaidOutcome = loadShared("RaidOutcome")
 local CombatMath = loadShared("CombatMath")
 local Config = loadShared("Config")
+local ZombieBrain = loadShared("ZombieBrain")
+local Stamina = loadShared("Stamina")
+local Sounds = loadShared("Sounds")
 local LootTables = loadShared("LootTables")
 
 local failures, passes = 0, 0
@@ -380,6 +383,83 @@ do
 		"world: avatar cap is the humanoid band",
 		Config.World.AvatarMaxHeight == 6.5 and Config.World.AvatarMinHeight == 5
 	)
+end
+
+-- ── Stamina ──
+do
+	local cfg = { Max = 100, Drain = 25, Regen = 20, RegenDelay = 0.5, Restart = 20 }
+	local s = Stamina.new(100)
+	check("stamina: starts full, not sprinting", s.Value == 100 and s.Sprinting == false)
+	local on = Stamina.step(s, 1, 1, true, cfg)
+	check("stamina: sprint starts when full", on == true and s.Value == 75)
+	-- drain to 0
+	Stamina.step(s, 2, 4, true, cfg)
+	check("stamina: empty stops the sprint", s.Sprinting == false and s.Value == 0)
+	-- want sprint but below restart, before regen delay (RegenAt was set when we drained)
+	local blocked = Stamina.step(s, 2.2, 0.1, true, cfg)
+	check("stamina: cannot restart below threshold", blocked == false)
+	-- after delay, regen
+	Stamina.step(s, 10, 1, false, cfg)
+	check("stamina: regens after delay", s.Value == 20)
+	local again = Stamina.step(s, 11, 0.1, true, cfg)
+	check("stamina: restart at threshold", again == true)
+end
+
+-- ── Zombie brain ──
+do
+	local base = {
+		HasTarget = true,
+		Dist = 40,
+		SleepRange = 210,
+		AggroRange = 105,
+		AttackRange = 7.5,
+		HasLos = true,
+		Heard = false,
+		Stuck = false,
+	}
+	check("brain: chase in aggro with LOS", ZombieBrain.decide(base) == "chase")
+	base.HasLos = false
+	check("brain: path when no LOS", ZombieBrain.decide(base) == "path")
+	base.HasLos = true
+	base.Stuck = true
+	check("brain: path when stuck", ZombieBrain.decide(base) == "path")
+	base.Stuck = false
+	base.Dist = 5
+	check("brain: attack in range", ZombieBrain.decide(base) == "attack")
+	base.Dist = 150
+	check("brain: wander outside aggro", ZombieBrain.decide(base) == "wander")
+	base.Heard = true
+	check("brain: heard shot chases outside aggro", ZombieBrain.decide(base) == "chase")
+	base.Dist = 300
+	base.Heard = false
+	check("brain: sleep when too far", ZombieBrain.decide(base) == "sleep")
+	base.HasTarget = false
+	check("brain: sleep with no player", ZombieBrain.decide(base) == "sleep")
+	base.HasTarget = true
+	base.Heard = true
+	check("brain: heard shot wakes a sleeper", ZombieBrain.decide(base) == "chase")
+end
+
+-- ── Sounds + meds + reload timing ──
+do
+	check(
+		"sounds: official fire banks are non-empty",
+		#Sounds.Makarov == 3 and #Sounds.AKM == 3 and #Sounds.SKS == 2
+	)
+	check("sounds: asset string", Sounds.asset(9114727327) == "rbxassetid://9114727327")
+	check(
+		"sounds: pick stays in bank",
+		table.find(Sounds.Makarov, Sounds.pick(Sounds.Makarov)) ~= nil
+	)
+	local pm = Items.get("Makarov")
+	check(
+		"reload: tactical is shorter than empty",
+		pm ~= nil and Items.reloadSeconds(pm, false) < Items.reloadSeconds(pm, true)
+	)
+	local med = Items.get("Bandage")
+	check("meds: bandage heals over time", med ~= nil and med.Heal == 20 and med.HealSeconds == 3)
+	check("sprint config present", Config.Sprint.Restart == 20 and Config.Sprint.Speed == 24)
+	check("zombie hear range is authored", Config.Zombie.HearRange == 90)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

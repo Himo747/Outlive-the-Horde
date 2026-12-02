@@ -24,7 +24,9 @@ git pull
 
 That serves `default.project.json` (the lobby). Open a blank or lobby place in Roblox Studio, click **Connect** in the Rojo plugin, and press Play.
 
-The camera is locked first-person. That pins the cursor to the center of the screen so you can look around. **Hold Left Alt** to free the cursor (or just open a menu — stash, vendor, bench, quests, party invite, loot window). Release Alt / close the menu to look around again. World prompts (E / ProximityPrompts) still work either way.
+The camera is locked first-person. That pins the cursor to the center of the screen so you can look around. **Hold Left Alt** to free the cursor (or just open a menu — stash, vendor, bench, quests, party invite, loot window, or the in-raid inventory). Release Alt / close the menu to look around again. World prompts (E / ProximityPrompts) still work either way.
+
+In a raid: **Left Shift** hold to sprint (stamina bar at the bottom; it must refill past a threshold to start again). **Tab** or **I** opens your gear and backpack (free cursor; move items, Drop, Use meds). Shots have tracers, muzzle flash, impact effects, and 3D gun sounds; other players hear/see your shots too.
 
 **You do not need to publish a Universe to test the loop in Studio.** `Config.PlaceIds` are still `0`. The lobby runs an **in-place raid**: after the countdown the character is moved to a grey Russian town about 2800 studs away (fenced so you can't walk back), and extract/death drops you back on the courtyard spawn. Profiles, insurance, loot, and quests all commit in this same Play session.
 
@@ -87,15 +89,17 @@ Camera is locked first-person. All of this is server-checked; the UI only sends 
 ### M3 — guns (raid only)
 
 1. Equip the **Makarov** and **9x18 ammo** at the bench (and a backpack), then enter a raid. The vendor also sells an **SKS** and an **AKM** if you have the roubles.
-2. **Left click** fire, **right click** hold ADS (tighter spread, FOV tightens, viewmodel pulls in). **R** reloads. **1** / **2** switch primary / secondary. Ammo HUD is bottom-right (`7/24`). Empty mag flashes EMPTY.
-3. The square in town has three red **TARGET** dummies — shoot them until they say DOWN. Hits show a damage number (HEAD if a headshot). A flak vest reduces incoming player damage.
-4. PvP is **on in the raid**, **off in the lobby**. Squadmates are not damaged (`FriendlyFire` is false). Shots are validated on the server (mag, rate, origin near your head, lag compensation on other players).
+2. **Left click** fire, **right click** hold ADS (tighter spread, FOV tightens, viewmodel pulls in). You should see a tracer and muzzle flash and hear a gunshot (pitch varies per shot; sounds roll off with distance). **R** reloads — the viewmodel tilts, the mag drops out and seats, and ammo updates when the reload finishes. An empty mag is a longer reload than a tactical one; sprinting or switching weapons cancels it. Empty click is a dry-fire (press R; it no longer auto-reloads). **1** / **2** switch primary / secondary. Ammo HUD is bottom-right (`7/24`).
+3. **Left Shift** hold to sprint (first-person stays on, FOV kicks out slightly). You can't fire or ADS while sprinting. A stamina bar sits at the bottom-center; after it empties you must wait for it to refill past the tick before sprinting again. A heavy pack (4+ carry items) sprints slower.
+4. **Tab** or **I** opens your equipped slots and backpack grid. Use a bandage / AI-2 to heal over a few seconds; Drop tosses an item onto the ground as a searchable pile.
+5. The square in town has three red **TARGET** dummies — shoot them until they say DOWN. Hits show a damage number (HEAD if a headshot) plus a blood or spark burst on the surface. A flak vest reduces incoming player damage.
+6. PvP is **on in the raid**, **off in the lobby**. Squadmates are not damaged (`FriendlyFire` is false). Shots are validated on the server (mag, rate, origin near your head, lag compensation on other players). Other players see your tracer and hear your gun (you predict yours locally so it feels instant).
 
 ### M4 — loot and zombies
 
 1. Houses have a **crate**, a **cabinet**, and (in panel flats / the shop) a **safe**. Hold **Search**. The server rolls the table on first open. Click **Take** to move an item into your pack (school bag is a 4×5 grid; no bag is 2×2 pockets). "No room in your pack" if it won't fit.
 2. **Extract** with loot: those items appear in the lobby stash (or Mail if the stash is full — reopen the stash to flush mail).
-3. **Zombies** (green-grey figures) wander the streets, chase when you get close, and melee on a cooldown. Shoot them; they go down. They only attack players who are in the raid.
+3. **Zombies** (green-grey figures) wander the streets, groan, chase when they see you or hear a shot, path around houses if they lose line of sight, and melee on a cooldown. Shoot them; they go down. A `ZE_AI` attribute on each zombie shows `wander` / `chase` / `path` / `attack` / `sleep` if one looks stuck. They only attack players who are in the raid.
 4. A dead player's **body bag** can be searched the same way. Taking an **insured** item off a bag means that item will not come back to them.
 
 ---
