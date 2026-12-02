@@ -1,0 +1,430 @@
+--!strict
+-- Grey Russian town greybox: panel houses, dachas, a shop, spread spawns, extract
+-- pads, a fence so the Studio in-place raid cannot walk back into the courtyard.
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Config = require(ReplicatedStorage.Shared.Config)
+local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
+local Util = require(ReplicatedStorage.Shared.Util)
+
+local RaidMap = {}
+
+local C = {
+	Concrete = Color3.fromRGB(118, 120, 122),
+	Panel = Color3.fromRGB(142, 138, 132),
+	Window = Color3.fromRGB(70, 82, 92),
+	Roof = Color3.fromRGB(64, 66, 68),
+	Metal = Color3.fromRGB(72, 74, 78),
+	Wood = Color3.fromRGB(92, 74, 58),
+	Snow = Color3.fromRGB(200, 202, 204),
+	Bark = Color3.fromRGB(90, 80, 70),
+	Asphalt = Color3.fromRGB(70, 72, 74),
+	Extract = Color3.fromRGB(70, 140, 90),
+	Grass = Color3.fromRGB(120, 122, 118),
+}
+
+local function part(
+	parent: Instance,
+	name: string,
+	size: Vector3,
+	cf: CFrame,
+	color: Color3,
+	mat: Enum.Material
+): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Anchored = true
+	p.CanTouch = false
+	p.Size = size
+	p.CFrame = cf
+	p.Color = color
+	p.Material = mat
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Parent = parent
+	return p
+end
+
+local function box(
+	parent: Instance,
+	name: string,
+	x: number,
+	y: number,
+	z: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	color: Color3,
+	mat: Enum.Material
+): Part
+	return part(parent, name, Vector3.new(sx, sy, sz), CFrame.new(x, y, z), color, mat)
+end
+
+local function applyLighting()
+	Lighting.ClockTime = 14
+	Lighting.Brightness = 1.5
+	Lighting.ExposureCompensation = -0.25
+	Lighting.Ambient = Color3.fromRGB(70, 72, 78)
+	Lighting.OutdoorAmbient = Color3.fromRGB(90, 94, 100)
+	Lighting.GeographicLatitude = 56
+	pcall(function()
+		(Lighting :: any).LightingStyle = Enum.LightingStyle.Soft
+	end)
+	if not Lighting:FindFirstChildOfClass("Atmosphere") then
+		local a = Instance.new("Atmosphere")
+		a.Name = "ZE_Atmosphere"
+		a.Density = 0.42
+		a.Offset = 0.2
+		a.Haze = 2.4
+		a.Glare = 0
+		a.Color = Color3.fromRGB(175, 180, 188)
+		a.Decay = Color3.fromRGB(130, 135, 145)
+		a.Parent = Lighting
+	end
+	if not Lighting:FindFirstChildOfClass("ColorCorrectionEffect") then
+		local cc = Instance.new("ColorCorrectionEffect")
+		cc.Name = "ZE_ColorCorrection"
+		cc.Saturation = -0.22
+		cc.Contrast = 0.08
+		cc.Brightness = -0.02
+		cc.TintColor = Color3.fromRGB(235, 240, 245)
+		cc.Parent = Lighting
+	end
+	if not Lighting:FindFirstChildOfClass("Sky") then
+		local sky = Instance.new("Sky")
+		sky.Name = "ZE_Sky"
+		sky.StarCount = 0
+		sky.SunAngularSize = 8
+		sky.Parent = Lighting
+	end
+end
+
+-- A one-room house with a door gap on the local +Z face and a loot crate stub inside.
+local function house(
+	parent: Instance,
+	kind: string,
+	cx: number,
+	cz: number,
+	sx: number,
+	sz: number,
+	yaw: number,
+	origin: Vector3
+)
+	local m = Instance.new("Model")
+	m.Name = kind
+	m.Parent = parent
+	local wallT, h, doorW, doorH = 0.8, 8, 4, 5
+	local cf = CFrame.new(origin.X + cx, 0, origin.Z + cz) * CFrame.Angles(0, yaw, 0)
+	local color = if kind == "Dacha" then C.Wood else C.Panel
+	local mat = if kind == "Dacha" then Enum.Material.WoodPlanks else Enum.Material.Concrete
+	part(m, "Floor", Vector3.new(sx, 0.4, sz), cf * CFrame.new(0, 0.2, 0), color, mat)
+	part(
+		m,
+		"Roof",
+		Vector3.new(sx + 1, 0.6, sz + 1),
+		cf * CFrame.new(0, h + 0.3, 0),
+		C.Roof,
+		Enum.Material.Slate
+	)
+	-- Left / right / back walls
+	part(
+		m,
+		"WallL",
+		Vector3.new(wallT, h, sz),
+		cf * CFrame.new(-sx / 2 + wallT / 2, h / 2, 0),
+		color,
+		mat
+	)
+	part(
+		m,
+		"WallR",
+		Vector3.new(wallT, h, sz),
+		cf * CFrame.new(sx / 2 - wallT / 2, h / 2, 0),
+		color,
+		mat
+	)
+	part(
+		m,
+		"WallB",
+		Vector3.new(sx, h, wallT),
+		cf * CFrame.new(0, h / 2, -sz / 2 + wallT / 2),
+		color,
+		mat
+	)
+	-- Front wall split around a door
+	local side = (sx - doorW) / 2
+	if side > 0.4 then
+		part(
+			m,
+			"WallFL",
+			Vector3.new(side, h, wallT),
+			cf * CFrame.new(-sx / 2 + side / 2, h / 2, sz / 2 - wallT / 2),
+			color,
+			mat
+		)
+		part(
+			m,
+			"WallFR",
+			Vector3.new(side, h, wallT),
+			cf * CFrame.new(sx / 2 - side / 2, h / 2, sz / 2 - wallT / 2),
+			color,
+			mat
+		)
+	end
+	local lintel = h - doorH
+	if lintel > 0.4 then
+		part(
+			m,
+			"Lintel",
+			Vector3.new(doorW, lintel, wallT),
+			cf * CFrame.new(0, doorH + lintel / 2, sz / 2 - wallT / 2),
+			color,
+			mat
+		)
+	end
+	-- A couple of windows on the long sides
+	for _, lx in { -sx / 4, sx / 4 } do
+		local w = part(
+			m,
+			"Window",
+			Vector3.new(1.8, 1.6, 0.12),
+			cf * CFrame.new(lx, 4, -sz / 2 - 0.04),
+			C.Window,
+			Enum.Material.Glass
+		)
+		w.Transparency = 0.15
+		w.CanCollide = false
+	end
+	local crate = part(
+		m,
+		"Crate",
+		Vector3.new(2.2, 1.4, 1.6),
+		cf * CFrame.new(0, 1.1, -2),
+		Color3.fromRGB(80, 68, 50),
+		Enum.Material.WoodPlanks
+	)
+	crate:AddTag(Config.Tags.Loot)
+end
+
+local function dummy(parent: Instance, x: number, z: number, origin: Vector3)
+	local m = Instance.new("Model")
+	m.Name = "Dummy"
+	m.Parent = parent
+	local root = box(
+		m,
+		"Root",
+		origin.X + x,
+		2.6,
+		origin.Z + z,
+		1.4,
+		2.8,
+		0.8,
+		Color3.fromRGB(160, 80, 70),
+		Enum.Material.SmoothPlastic
+	)
+	local head = box(
+		m,
+		"Head",
+		0,
+		0,
+		0,
+		1.1,
+		1.1,
+		1.1,
+		Color3.fromRGB(180, 160, 140),
+		Enum.Material.SmoothPlastic
+	)
+	head.CFrame = root.CFrame * CFrame.new(0, 2, 0)
+	root:AddTag(Config.Tags.Dummy)
+	Util.billboard(root, "TARGET", Vector3.new(0, 2.6, 0))
+	m.PrimaryPart = root
+end
+
+function RaidMap.origin(inPlace: boolean): Vector3
+	if inPlace then
+		return Vector3.new(0, 0, Config.Raid.InPlaceOffset)
+	end
+	return Vector3.zero
+end
+
+function RaidMap.build(parent: Instance, inPlace: boolean): Folder
+	applyLighting()
+	local origin = RaidMap.origin(inPlace)
+	local root = Instance.new("Folder")
+	root.Name = "Raid"
+	root.Parent = parent
+
+	local size = RaidLayout.Size
+	local w, d = size.X1 - size.X0, size.Z1 - size.Z0
+	local cx, cz = origin.X + (size.X0 + size.X1) / 2, origin.Z + (size.Z0 + size.Z1) / 2
+	box(root, "Ground", cx, 0, cz, w + 20, 1, d + 20, C.Grass, Enum.Material.Ground)
+	box(root, "Snow", cx, 0.52, cz, w + 24, 0.08, d + 24, C.Snow, Enum.Material.Snow).CanCollide =
+		false
+	-- Cross roads
+	box(root, "RoadX", cx, 0.55, cz, w - 20, 0.2, 16, C.Asphalt, Enum.Material.Asphalt)
+	box(root, "RoadZ", cx, 0.55, cz, 16, 0.2, d - 20, C.Asphalt, Enum.Material.Asphalt)
+
+	-- Fence so in-place players cannot walk back to the lobby
+	local fenceH = 28
+	box(
+		root,
+		"FenceN",
+		cx,
+		fenceH / 2,
+		origin.Z + size.Z0 - 2,
+		w + 24,
+		fenceH,
+		2,
+		C.Metal,
+		Enum.Material.Metal
+	)
+	box(
+		root,
+		"FenceS",
+		cx,
+		fenceH / 2,
+		origin.Z + size.Z1 + 2,
+		w + 24,
+		fenceH,
+		2,
+		C.Metal,
+		Enum.Material.Metal
+	)
+	box(
+		root,
+		"FenceW",
+		origin.X + size.X0 - 2,
+		fenceH / 2,
+		cz,
+		2,
+		fenceH,
+		d + 24,
+		C.Metal,
+		Enum.Material.Metal
+	)
+	box(
+		root,
+		"FenceE",
+		origin.X + size.X1 + 2,
+		fenceH / 2,
+		cz,
+		2,
+		fenceH,
+		d + 24,
+		C.Metal,
+		Enum.Material.Metal
+	)
+
+	local houses = Instance.new("Folder")
+	houses.Name = "Houses"
+	houses.Parent = root
+	for _, h in RaidLayout.Houses do
+		house(houses, h.Kind, h.X, h.Z, h.SX, h.SZ, h.Yaw, origin)
+	end
+
+	-- A few birch clumps
+	for _, t in
+		{
+			{ -150, -40 },
+			{ -40, 150 },
+			{ 150, -60 },
+			{ 40, -160 },
+			{ -160, 140 },
+			{ 160, 160 },
+		}
+	do
+		box(
+			root,
+			"Trunk",
+			origin.X + t[1],
+			4,
+			origin.Z + t[2],
+			0.6,
+			8,
+			0.6,
+			C.Bark,
+			Enum.Material.Wood
+		)
+		box(
+			root,
+			"Crown",
+			origin.X + t[1],
+			9,
+			origin.Z + t[2],
+			5,
+			4,
+			5,
+			Color3.fromRGB(150, 150, 148),
+			Enum.Material.Grass
+		)
+	end
+
+	local extracts = Instance.new("Folder")
+	extracts.Name = "Extracts"
+	extracts.Parent = root
+	for _, ex in RaidLayout.Extracts do
+		local p = box(
+			extracts,
+			ex.Name,
+			origin.X + ex.X,
+			1.1,
+			origin.Z + ex.Z,
+			ex.SX,
+			0.2,
+			ex.SZ,
+			C.Extract,
+			Enum.Material.Neon
+		)
+		p:AddTag(Config.Tags.Extract)
+		p:SetAttribute("ExtractName", ex.Name)
+		Util.billboard(p, "EXTRACT  ·  " .. string.upper(ex.Name), Vector3.new(0, 4, 0))
+	end
+
+	local spawns = Instance.new("Folder")
+	spawns.Name = "Spawns"
+	spawns.Parent = root
+	for i, s in RaidLayout.Spawns do
+		local p = box(
+			spawns,
+			"Spawn" .. i,
+			origin.X + s.X,
+			1.2,
+			origin.Z + s.Z,
+			4,
+			0.2,
+			4,
+			Color3.fromRGB(90, 92, 96),
+			Enum.Material.Concrete
+		)
+		p.Transparency = 1
+		p:AddTag(Config.Tags.RaidSpawn)
+	end
+
+	-- Practice dummies in the square (M3 uses these; harmless in M2)
+	dummy(root, 8, 8, origin)
+	dummy(root, -8, 12, origin)
+	dummy(root, 14, -6, origin)
+
+	if not inPlace and not workspace:FindFirstChildWhichIsA("SpawnLocation") then
+		local spawn = Instance.new("SpawnLocation")
+		spawn.Name = "RaidFallbackSpawn"
+		spawn.Size = Vector3.new(8, 1, 8)
+		spawn.Position = Vector3.new(origin.X, 1.5, origin.Z)
+		spawn.Anchored = true
+		spawn.Neutral = true
+		spawn.Duration = 0
+		spawn.Transparency = 1
+		spawn.Parent = root
+	end
+
+	return root
+end
+
+function RaidMap.destroy(folder: Folder?)
+	if folder then
+		folder:Destroy()
+	end
+end
+
+return RaidMap

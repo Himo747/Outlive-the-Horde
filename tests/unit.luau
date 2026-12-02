@@ -56,6 +56,8 @@ local Items = loadShared("Items")
 local Quests = loadShared("Quests")
 local Grid = loadShared("Grid")
 local ProfileSchema = loadShared("ProfileSchema")
+local RaidLayout = loadShared("RaidLayout")
+local RaidOutcome = loadShared("RaidOutcome")
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -217,6 +219,63 @@ do
 	end
 	check("quests: all steps complete the tutorial", p4.Done and p4.Step == 8)
 	check("quests: done stays done", Quests.advance(p4, "Talk").Done)
+end
+
+-- ── Raid layout ──
+do
+	check("raid: 20 spawns", #RaidLayout.Spawns == 20)
+	check(
+		"raid: spawns are spaced",
+		RaidLayout.spacingOk(RaidLayout.Spawns, RaidLayout.MinSpawnSpacing)
+	)
+	local inside = true
+	for _, s in RaidLayout.Spawns do
+		if not RaidLayout.inside(s.X, s.Z) then
+			inside = false
+		end
+	end
+	check("raid: spawns inside the map", inside)
+	check("raid: at least two extracts", #RaidLayout.Extracts >= 2)
+	check("raid: houses exist", #RaidLayout.Houses >= 8)
+end
+
+-- ── Raid outcome + insurance ──
+do
+	local bag = { InstId = "b", DefId = "SchoolBag", X = 0, Y = 0, R = 0, Count = 1 }
+	local pm = { InstId = "p", DefId = "Makarov", X = 0, Y = 0, R = 0, Count = 1 }
+	local ammo = { InstId = "a", DefId = "Ammo9x18", X = 0, Y = 0, R = 0, Count = 16 }
+	local gear = { bag, pm, ammo }
+	check(
+		"outcome: insurance cost is the sum of premiums",
+		RaidOutcome.insuranceCost(gear) == 400 + 800 + 0
+	)
+	local extracted = RaidOutcome.resolve(gear, { "b", "p", "a" }, {}, "Extract")
+	check("outcome: extract returns everything", #extracted.Returned == 3 and #extracted.Lost == 0)
+	local death = RaidOutcome.resolve(gear, { "b" }, {}, "Death")
+	check(
+		"outcome: unlooted death returns only insured",
+		#death.Returned == 1 and death.Returned[1].InstId == "b" and #death.Lost == 2
+	)
+	local looted = RaidOutcome.resolve(gear, { "b" }, { "b" }, "Death")
+	check("outcome: looted insured is lost", #looted.Returned == 0 and #looted.Lost == 3)
+	local recovered = RaidOutcome.resolve(gear, {}, {}, "Recover")
+	check("outcome: recover returns everything even uninsured", #recovered.Returned == 3)
+	local stash = { W = 10, H = 18, Items = {} }
+	local mail = RaidOutcome.deposit(stash, {}, death.Returned)
+	check("outcome: insured bag fits in an empty stash", #stash.Items == 1 and #mail == 0)
+	-- Mail on the profile is sanitized away from stash/gear duplicates
+	local base = ProfileSchema.default()
+	local dirty = ProfileSchema.sanitize({
+		Stash = base.Stash,
+		Mail = {
+			{ InstId = "start_bag", DefId = "SchoolBag", Count = 1 }, -- already in default stash
+			{ InstId = "mail1", DefId = "Bandage", Count = 1 },
+		},
+	})
+	check(
+		"profile: mail drops duplicates already in the stash",
+		#dirty.Mail == 1 and dirty.Mail[1].InstId == "mail1"
+	)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

@@ -20,6 +20,8 @@ player.CameraMode = Enum.CameraMode.LockFirstPerson
 local profile: ProfileSchema.Profile? = nil
 local saveMode = "Memory"
 local openKind: string? = nil
+local insureOn = false
+local insureCost = 0
 
 local function rgb(c: { number }): Color3
 	return Color3.fromRGB(c[1], c[2], c[3])
@@ -468,6 +470,18 @@ local function paintSide()
 		for i, slot in ProfileSchema.slotNames() do
 			slotButton(slot, i)
 		end
+		local insure = button(
+			sideFrame,
+			if insureOn
+				then ("Insurance ON  ·  %d ₽ (click to cancel)"):format(insureCost)
+				else ("Insure loadout  ·  %d ₽"):format(insureCost),
+			if insureOn then Color3.fromRGB(50, 90, 70) else Color3.fromRGB(50, 52, 58),
+			UDim2.new(1, -8, 0, 32)
+		)
+		insure.Position = UDim2.new(0, 4, 1, -88)
+		insure.Activated:Connect(function()
+			Remotes.get(Config.Remotes.Loadout):FireServer("Insure")
+		end)
 		local confirm = button(
 			sideFrame,
 			"Confirm loadout",
@@ -709,5 +723,17 @@ Remotes.get(Config.Remotes.Party).OnClientEvent:Connect(function(kind: unknown, 
 	end
 end)
 
+Remotes.get(Config.Remotes.Loadout).OnClientEvent
+	:Connect(function(kind: unknown, on: unknown, cost: unknown)
+		if kind == "Insure" then
+			insureOn = on == true
+			insureCost = if type(cost) == "number" then cost else 0
+			if openKind == "Bench" then
+				rebuild()
+			end
+		end
+	end)
+
 partyList.Text = player.DisplayName
+require(ReplicatedStorage.Shared.RaidHud).start()
 print("[ZE] lobby client started")

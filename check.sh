@@ -3,14 +3,28 @@
 # Sourcemaps and builds both places (lobby is default.project.json).
 set -e
 export PATH="$HOME/bin:$PATH"
-stylua src
+stylua src tests
+analyze() {
+	local map="$1"
+	shift
+	local out
+	out=$(luau-lsp analyze --definitions=globalTypes.d.luau --sourcemap="$map" "$@" 2>&1 | grep -v "^\[INFO\]\|^\[WARN\]" || true)
+	if [ -n "$out" ]; then
+		echo "$out"
+		echo "TYPE CHECK FAILED ($map)"
+		exit 1
+	fi
+}
 rojo sourcemap default.project.json -o sourcemap.json
-ANALYZE=$(luau-lsp analyze --definitions=globalTypes.d.luau --sourcemap=sourcemap.json src 2>&1 | grep -v "^\[INFO\]\|^\[WARN\]" || true)
-if [ -n "$ANALYZE" ]; then echo "$ANALYZE"; echo "TYPE CHECK FAILED"; exit 1; fi
+# Raid server scripts are not in the lobby sourcemap; modules are (in-place fallback).
+analyze sourcemap.json src/lobby src/shared src/raid/modules
+rojo sourcemap raid.project.json -o sourcemap-raid.json
+analyze sourcemap-raid.json src/raid src/shared
 selene src
 # luau-lsp misses some deprecated *methods* inside a sourcemap project, so scan for known ones.
 if grep -rnE '(^|[^.:_[:alnum:]])(wait|spawn|delay)\(|CreateHumanoidModelFromDescription\(|CreateHumanoidModelFromUserId\(|Humanoid[A-Za-z]*:LoadAnimation|:PlayEmote\(|BodyVelocity|BodyPosition|BodyGyro|ContextActionService|ProcessReceipt|GetHumanoidDescriptionFrom[A-Za-z]*\(|FindPartOnRay|\.Touched:Wait' src; then
-	echo "DEPRECATED API FOUND (see above)"; exit 1
+	echo "DEPRECATED API FOUND (see above)"
+	exit 1
 fi
 rojo build default.project.json -o /tmp/ze-lobby.rbxlx
 rojo build raid.project.json -o /tmp/ze-raid.rbxlx

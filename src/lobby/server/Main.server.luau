@@ -7,6 +7,7 @@ local LobbyService = require(script.Parent.LobbyService)
 local MapBuilder = require(script.Parent.MapBuilder)
 local PartyService = require(script.Parent.PartyService)
 local ProfileService = require(script.Parent.ProfileService)
+local QueueService = require(script.Parent.QueueService)
 
 for _, name in Config.Remotes :: { [string]: string } do
 	Remotes.get(name)
@@ -16,4 +17,5 @@ MapBuilder.build(workspace)
 ProfileService.start()
 LobbyService.start()
 PartyService.start()
+QueueService.start()
 print("[ZE] lobby server started")

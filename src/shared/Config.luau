@@ -8,12 +8,14 @@ local Config = {
 	Queue = {
 		MaxPlayers = 20,
 		CountdownSeconds = 120, -- starts only when someone on the pad presses Start
+		StudioCountdownSeconds = 8, -- Play Solo should not wait two minutes
 	},
 	Raid = {
 		DurationSeconds = 30 * 60,
 		ExtractHoldSeconds = 8,
 		MaxPlayers = 20,
 		FriendlyFire = false, -- squadmates
+		InPlaceOffset = 2800, -- studs; Studio fallback keeps the lobby courtyard
 	},
 	Party = {
 		MaxSize = 4,
@@ -25,6 +27,7 @@ local Config = {
 	Shop = {},
 	Save = {
 		StoreName = "ZE_ProfileV1",
+		RaidStoreName = "ZE_RaidSessionV1",
 		AutosaveSeconds = 60,
 		LockTimeoutSeconds = 300,
 	},
@@ -37,6 +40,7 @@ local Config = {
 		Quest = "ZE_Quest", -- client -> server: Talk
 		Party = "ZE_Party", -- client -> server: Invite | Accept | Decline | Leave
 		Queue = "ZE_Queue", -- client -> server: Start | and server -> client state
+		Raid = "ZE_Raid", -- server -> client: raid HUD (timer, extract, outcome)
 		Open = "ZE_Open", -- server -> client: which station UI to open
 		Combat = "ZE_Combat", -- M3: fire requests / hit confirmations
 	},
@@ -50,6 +54,8 @@ local Config = {
 		Extract = "ZE_Extract",
 		Loot = "ZE_Loot",
 		RaidSpawn = "ZE_RaidSpawn",
+		Dummy = "ZE_Dummy",
+		BodyBag = "ZE_BodyBag",
 	},
 	InteractDistance = 10,
 }

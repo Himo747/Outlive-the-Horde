@@ -10,7 +10,10 @@
     },
     "ServerScriptService": {
       "$className": "ServerScriptService",
-      "$path": "src/raid/server"
+      "$path": "src/raid/server",
+      "RaidModules": {
+        "$path": "src/raid/modules"
+      }
     },
     "StarterPlayer": {
       "$className": "StarterPlayer",

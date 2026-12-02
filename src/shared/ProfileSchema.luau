@@ -24,6 +24,8 @@ export type Profile = {
 	Quests: { [string]: Quests.Progress },
 	Stats: { Raids: number, Extracts: number, Deaths: number },
 	SchemaVersion: number,
+	StashRevision: number,
+	Mail: { Grid.Entry }, -- insurance / overflow that didn't fit in the stash
 	Raid: { RaidId: string, StartedAt: number, Insured: { string } }?,
 }
 
@@ -81,6 +83,8 @@ function ProfileSchema.default(): Profile
 		},
 		Stats = { Raids = 0, Extracts = 0, Deaths = 0 },
 		SchemaVersion = ProfileSchema.CURRENT,
+		StashRevision = 0,
+		Mail = {},
 		Raid = nil,
 	}
 end
@@ -195,6 +199,37 @@ function ProfileSchema.sanitize(raw: any): Profile
 		out.Stats.Raids = whole(raw.Stats.Raids, 0, 1e9, 0)
 		out.Stats.Extracts = whole(raw.Stats.Extracts, 0, 1e9, 0)
 		out.Stats.Deaths = whole(raw.Stats.Deaths, 0, 1e9, 0)
+	end
+	out.StashRevision = whole(raw.StashRevision, 0, 1e12, 0)
+	if type(raw.Mail) == "table" then
+		local seen: { [string]: boolean } = {}
+		for _, e in out.Stash.Items do
+			seen[e.InstId] = true
+		end
+		for _, e in out.Gear do
+			seen[e.InstId] = true
+		end
+		for _, e in raw.Mail do
+			if
+				type(e) == "table"
+				and type(e.InstId) == "string"
+				and #e.InstId > 0
+				and not seen[e.InstId]
+				and type(e.DefId) == "string"
+				and Items.get(e.DefId)
+			then
+				local def = Items.get(e.DefId) :: Items.Def
+				table.insert(out.Mail, {
+					InstId = e.InstId,
+					DefId = e.DefId,
+					X = 0,
+					Y = 0,
+					R = if e.R == 1 then 1 else 0,
+					Count = whole(e.Count, 1, def.StackMax, 1),
+				})
+				seen[e.InstId] = true
+			end
+		end
 	end
 	if
 		type(raw.Raid) == "table"

@@ -6,13 +6,23 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
-local SaveService = require(script.Parent.SaveService)
+local SaveService = require(ReplicatedStorage.Shared.SaveService)
 
 local ProfileService = {}
 
 type Slot = { Session: SaveService.Session, Profile: ProfileSchema.Profile }
 
 local slots: { [Player]: Slot } = {}
+local openedHooks: { (Player, ProfileSchema.Profile) -> () } = {}
+local beforeReleaseHooks: { (Player, ProfileSchema.Profile) -> () } = {}
+
+function ProfileService.onOpened(fn: (Player, ProfileSchema.Profile) -> ())
+	table.insert(openedHooks, fn)
+end
+
+function ProfileService.beforeRelease(fn: (Player, ProfileSchema.Profile) -> ())
+	table.insert(beforeReleaseHooks, fn)
+end
 
 local function keyOf(userId: number): string
 	return "u_" .. tostring(userId)
@@ -28,6 +38,8 @@ local function snapshot(profile: ProfileSchema.Profile): any
 		Quests = profile.Quests,
 		Stats = profile.Stats,
 		SchemaVersion = profile.SchemaVersion,
+		StashRevision = profile.StashRevision,
+		Mail = profile.Mail,
 		Raid = profile.Raid,
 	}
 end
@@ -54,14 +66,38 @@ function ProfileService.save(player: Player, release: boolean): boolean
 	return SaveService.commit(slot.Session, snapshot(slot.Profile), release)
 end
 
-local function onAdded(player: Player)
+local onAdded: (Player) -> ()
+
+function ProfileService.releaseForTeleport(player: Player): boolean
+	local ok = ProfileService.save(player, true)
+	slots[player] = nil
+	return ok
+end
+
+function ProfileService.reopen(player: Player)
+	if slots[player] then
+		return
+	end
+	onAdded(player)
+end
+
+onAdded = function(player: Player)
 	local session =
 		SaveService.open(keyOf(player.UserId), ProfileSchema.default(), ProfileSchema.sanitize)
 	slots[player] = { Session = session, Profile = session.Data }
 	ProfileService.push(player)
+	for _, fn in openedHooks do
+		task.spawn(fn, player, session.Data)
+	end
 end
 
 local function onRemoving(player: Player)
+	local slot = slots[player]
+	if slot then
+		for _, fn in beforeReleaseHooks do
+			fn(player, slot.Profile)
+		end
+	end
 	ProfileService.save(player, true)
 	slots[player] = nil
 end

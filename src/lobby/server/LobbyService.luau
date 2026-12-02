@@ -11,6 +11,7 @@ local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local Quests = require(ReplicatedStorage.Shared.Quests)
+local RaidOutcome = require(ReplicatedStorage.Shared.RaidOutcome)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local Util = require(ReplicatedStorage.Shared.Util)
 local Notify = require(script.Parent.Notify)
@@ -20,6 +21,7 @@ local LobbyService = {}
 
 local lastRequest: { [Player]: number } = {}
 local at: { [Player]: string? } = {} -- "Stash" | "Shop" | "Bench" | "Quest" | "Queue"
+local insureWanted: { [Player]: boolean } = {}
 
 local function rate(player: Player, gap: number): boolean
 	local now = os.clock()
@@ -68,6 +70,32 @@ local function getSlot(profile: ProfileSchema.Profile, slot: string): string?
 	return loadout[slot]
 end
 
+function LobbyService.wantsInsurance(player: Player): boolean
+	return insureWanted[player] == true
+end
+
+function LobbyService.sendInsure(player: Player)
+	local profile = ProfileService.get(player)
+	local cost = if profile then RaidOutcome.insuranceCost(profile.Gear) else 0
+	Remotes.get(Config.Remotes.Loadout)
+		:FireClient(player, "Insure", insureWanted[player] == true, cost)
+end
+
+local function flushMail(player: Player)
+	local profile = ProfileService.get(player)
+	if not profile or #profile.Mail == 0 then
+		return
+	end
+	local left = RaidOutcome.deposit(profile.Stash, {}, profile.Mail)
+	local placed = #profile.Mail - #left
+	profile.Mail = left
+	if placed > 0 then
+		Notify.to(player, ("Moved %d insured/mail item(s) into your stash"):format(placed))
+		ProfileService.push(player)
+		ProfileService.save(player, false)
+	end
+end
+
 function LobbyService.advance(player: Player, event: string)
 	local profile = ProfileService.get(player)
 	if not profile then
@@ -94,11 +122,16 @@ end
 
 local function open(player: Player, kind: string)
 	at[player] = kind
+	if kind == "Stash" then
+		flushMail(player)
+	end
 	Remotes.get(Config.Remotes.Open):FireClient(player, kind)
 	if kind == "Stash" then
 		LobbyService.advance(player, "Stash")
 	elseif kind == "Quest" then
 		LobbyService.advance(player, "Talk")
+	elseif kind == "Bench" then
+		LobbyService.sendInsure(player)
 	end
 end
 
@@ -409,6 +442,23 @@ function LobbyService.start()
 				unequip(player, arg)
 			elseif action == "Confirm" then
 				confirmLoadout(player)
+			elseif action == "Insure" then
+				insureWanted[player] = not insureWanted[player]
+				LobbyService.sendInsure(player)
+				Notify.to(
+					player,
+					if insureWanted[player]
+						then "Insurance on — you'll pay the premium when the raid starts"
+						else "Insurance off"
+				)
+			end
+			if
+				action == "Equip"
+				or action == "Unequip"
+				or action == "Confirm"
+				or action == "Insure"
+			then
+				LobbyService.sendInsure(player)
 			end
 		end)
 	Remotes.get(Config.Remotes.Quest).OnServerEvent
@@ -418,21 +468,10 @@ function LobbyService.start()
 			end
 		end)
 
-	task.spawn(function()
-		while true do
-			task.wait(0.5)
-			local pad = Util.firstTagged(Config.Tags.QueuePad)
-			if pad then
-				for _, player in Players:GetPlayers() do
-					LobbyService.markQueue(player, Util.playerNear(player, pad, 12))
-				end
-			end
-		end
-	end)
-
 	Players.PlayerRemoving:Connect(function(player: Player)
 		lastRequest[player] = nil
 		at[player] = nil
+		insureWanted[player] = nil
 	end)
 end
 
