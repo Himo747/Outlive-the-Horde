@@ -7,10 +7,12 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local CombatFX = require(ReplicatedStorage.Shared.CombatFX)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Items = require(ReplicatedStorage.Shared.Items)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local Stamina = require(ReplicatedStorage.Shared.Stamina)
 
 local CombatClient = {}
 
@@ -45,6 +47,13 @@ function CombatClient.start()
 		{ Slot = "Secondary", DefId = nil :: string?, InMag = 0, Reserve = 0, Reloading = false }
 	local fireHeld = false
 	local lastLocalFire = 0
+	local sprintHeld = false
+	local sprinting = false
+	local stamina = Stamina.new(Config.Sprint.Max)
+	local reloadClock = 0
+	local reloadDur = 0
+	local reloadEmpty = false
+	local wasReloading = false
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "ZE_CombatHud"
@@ -88,6 +97,22 @@ function CombatClient.start()
 		Visible = false,
 	}) :: Frame
 
+	local stamBg = bind(gui, "Frame", {
+		BackgroundColor3 = Color3.fromRGB(20, 22, 26),
+		BackgroundTransparency = 0.25,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -24),
+		Size = UDim2.fromOffset(180, 10),
+		Visible = false,
+	}) :: Frame
+	Instance.new("UICorner", stamBg).CornerRadius = UDim.new(0, 4)
+	local stamFill = bind(stamBg, "Frame", {
+		BackgroundColor3 = Color3.fromRGB(200, 190, 120),
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+	}) :: Frame
+	Instance.new("UICorner", stamFill).CornerRadius = UDim.new(0, 4)
+
 	-- Viewmodel: a simple gun block parented to the camera
 	local view = Instance.new("Model")
 	view.Name = "ZE_Viewmodel"
@@ -103,6 +128,20 @@ function CombatClient.start()
 	gun.Color = Color3.fromRGB(40, 42, 45)
 	gun.Material = Enum.Material.Metal
 	gun.Parent = view
+	local mag = Instance.new("Part")
+	mag.Name = "Mag"
+	mag.Anchored = true
+	mag.CanCollide = false
+	mag.CanQuery = false
+	mag.CanTouch = false
+	mag.CastShadow = false
+	mag.Massless = true
+	mag.Size = Vector3.new(0.18, 0.35, 0.28)
+	mag.Color = Color3.fromRGB(30, 32, 34)
+	mag.Material = Enum.Material.Metal
+	mag.Parent = view
+
+	CombatFX.start()
 
 	local function inRaidNow(): boolean
 		return player:GetAttribute("ZE_InRaid") == true
@@ -151,8 +190,18 @@ function CombatClient.start()
 		return os.clock()
 	end
 
+	local function muzzlePos(): Vector3
+		return (gun.CFrame * CFrame.new(0, 0, -gun.Size.Z / 2)).Position
+	end
+
 	local function fireOnce()
-		if not inRaidNow() or state.Reloading or not state.DefId or MouseLock.isFree() then
+		if
+			not inRaidNow()
+			or state.Reloading
+			or not state.DefId
+			or MouseLock.isFree()
+			or sprinting
+		then
 			return
 		end
 		local def = Items.get(state.DefId :: string)
@@ -163,18 +212,54 @@ function CombatClient.start()
 		if t - lastLocalFire < (def.FireDelay or 0.2) * 0.85 then
 			return
 		end
+		local cf = camera.CFrame
+		local origin = cf.Position
+		local look = cf.LookVector
 		if state.InMag <= 0 then
 			flash("EMPTY  ·  R to reload", Color3.fromRGB(220, 200, 120))
-			Remotes.get(Config.Remotes.Combat):FireServer("Reload")
+			CombatFX.dryFire(muzzlePos())
+			lastLocalFire = t
 			return
 		end
 		lastLocalFire = t
 		state.InMag = math.max(0, state.InMag - 1)
 		recoil += def.RecoilPitch or 1
 		refreshAmmo()
-		local cf = camera.CFrame
-		local origin = cf.Position
-		local look = cf.LookVector
+		local range = def.Range or Config.Combat.DefaultRange
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local exclude: { Instance } = { view }
+		if player.Character then
+			table.insert(exclude, player.Character)
+		end
+		params.FilterDescendantsInstances = exclude
+		local world = Workspace:Raycast(origin, look * range, params)
+		local hitPos = if world then world.Position else origin + look * range
+		local kind = "Miss"
+		if world and world.Instance then
+			local inst = world.Instance
+			if
+				inst:HasTag(Config.Tags.Zombie)
+				or (inst.Parent and inst.Parent:HasTag(Config.Tags.Zombie))
+			then
+				kind = "Zombie"
+			elseif
+				inst:HasTag(Config.Tags.Dummy)
+				or (inst.Parent and inst.Parent:FindFirstChild("Root"))
+			then
+				kind = "Dummy"
+			else
+				local hum = inst.Parent and inst.Parent:FindFirstChildOfClass("Humanoid")
+				kind = if hum then "Player" else "World"
+			end
+		end
+		CombatFX.shot({
+			Origin = origin,
+			Hit = hitPos,
+			Kind = kind,
+			DefId = state.DefId :: string,
+			Muzzle = muzzlePos(),
+		})
 		Remotes.get(Config.Remotes.Combat):FireServer("Fire", {
 			T = t,
 			OX = origin.X,
@@ -198,7 +283,11 @@ function CombatClient.start()
 	local reloadAction = action(ctx, "Reload", Enum.KeyCode.R)
 	local primaryAction = action(ctx, "Primary", Enum.KeyCode.One)
 	local secondaryAction = action(ctx, "Secondary", Enum.KeyCode.Two)
+	local sprintAction = action(ctx, "Sprint", Enum.KeyCode.LeftShift)
 	reloadAction.Pressed:Connect(function()
+		if state.Reloading or sprinting or MouseLock.isFree() then
+			return
+		end
 		Remotes.get(Config.Remotes.Combat):FireServer("Reload")
 	end)
 	primaryAction.Pressed:Connect(function()
@@ -206,6 +295,12 @@ function CombatClient.start()
 	end)
 	secondaryAction.Pressed:Connect(function()
 		Remotes.get(Config.Remotes.Combat):FireServer("Select", "Secondary")
+	end)
+	sprintAction.Pressed:Connect(function()
+		sprintHeld = true
+	end)
+	sprintAction.Released:Connect(function()
+		sprintHeld = false
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, sunk)
@@ -216,8 +311,10 @@ function CombatClient.start()
 			fireHeld = true
 			fireOnce()
 		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-			ads = true
-			refreshAmmo()
+			if not sprinting then
+				ads = true
+				refreshAmmo()
+			end
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
@@ -237,10 +334,13 @@ function CombatClient.start()
 			if not active then
 				ads = false
 				fireHeld = false
+				sprintHeld = false
+				sprinting = false
 				camera.FieldOfView = 70
 				view.Parent = nil
 				ammo.Visible = false
 				cross.Visible = false
+				stamBg.Visible = false
 			else
 				attachView()
 				refreshAmmo()
@@ -249,12 +349,53 @@ function CombatClient.start()
 		if not active then
 			return
 		end
+
+		if state.Reloading and not wasReloading then
+			local defR = if state.DefId then Items.get(state.DefId) else nil
+			reloadEmpty = state.InMag <= 0
+			reloadDur = if defR then Items.reloadSeconds(defR, reloadEmpty) else 1.6
+			reloadClock = 0
+			CombatFX.reload(muzzlePos(), reloadEmpty)
+		elseif (not state.Reloading) and wasReloading then
+			reloadClock = 0
+			reloadDur = 0
+		end
+		wasReloading = state.Reloading
+
+		local wantSprint = sprintHeld and not MouseLock.isFree() and not ads
+		sprinting = Stamina.step(stamina, os.clock(), dt, wantSprint, {
+			Max = Config.Sprint.Max,
+			Drain = Config.Sprint.Drain,
+			Regen = Config.Sprint.Regen,
+			RegenDelay = Config.Sprint.RegenDelay,
+			Restart = Config.Sprint.Restart,
+		})
+		if sprinting and state.Reloading then
+			Remotes.get(Config.Remotes.Combat):FireServer("ReloadCancel")
+		end
+		if sprinting then
+			ads = false
+		end
+		stamBg.Visible = true
+		stamFill.Size = UDim2.fromScale(stamina.Value / Config.Sprint.Max, 1)
+		stamFill.BackgroundColor3 = if sprinting
+			then Color3.fromRGB(230, 200, 90)
+			else Color3.fromRGB(180, 180, 140)
+
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			local cap = if player:GetAttribute("ZE_Encumbered") == true
+				then Config.Sprint.HeavySpeed
+				else Config.Sprint.Speed
+			hum.WalkSpeed = if sprinting then cap else Config.Sprint.WalkSpeed
+		end
+
 		local def = if state.DefId then Items.get(state.DefId) else nil
-		if fireHeld and def and def.Automatic then
+		if fireHeld and def and def.Automatic and not sprinting then
 			fireOnce()
 		end
 		recoil = math.max(0, recoil - dt * 8)
-		local fovTarget = if ads then 50 else 70
+		local fovTarget = if ads then 50 elseif sprinting then Config.Sprint.Fov else 70
 		camera.FieldOfView += (fovTarget - camera.FieldOfView) * math.min(1, dt * 10)
 		if view.Parent ~= camera then
 			attachView()
@@ -264,7 +405,22 @@ function CombatClient.start()
 				then CFrame.new(0.15, -0.85, -1.15)
 				else CFrame.new(0.55, -0.7, -1.5)
 			local kick = CFrame.Angles(math.rad(recoil * 2), 0, 0)
-			gun.CFrame = camera.CFrame * adsOff * kick
+			local reloadOff = CFrame.identity
+			local magOff = CFrame.new(0, -0.22, 0.15)
+			if state.Reloading and reloadDur > 0 then
+				reloadClock += dt
+				local t = math.clamp(reloadClock / reloadDur, 0, 1)
+				local wave = math.sin(t * math.pi)
+				reloadOff = CFrame.new(0, -0.12 * wave, 0.05 * wave)
+					* CFrame.Angles(math.rad(18 * wave), 0, math.rad(-12 * wave))
+				local drop = if t < 0.35
+					then (t / 0.35) * 0.7
+					elseif t < 0.7 then 0.7
+					else (1 - t) / 0.3 * 0.7
+				magOff = CFrame.new(0.05, -0.22 - drop, 0.15)
+			end
+			gun.CFrame = camera.CFrame * adsOff * kick * reloadOff
+			mag.CFrame = gun.CFrame * magOff
 			if def and def.Color then
 				gun.Color = Color3.fromRGB(def.Color[1], def.Color[2], def.Color[3])
 				local long = (def.W or 2) >= 4

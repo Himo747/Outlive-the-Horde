@@ -11,6 +11,7 @@ local Items = require(ReplicatedStorage.Shared.Items)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local Util = require(ReplicatedStorage.Shared.Util)
 local RaidService = require(script.Parent.RaidService)
+local ZombieService = require(script.Parent.ZombieService)
 
 local CombatService = {}
 
@@ -398,6 +399,15 @@ local function fire(player: Player, payload: any)
 		end
 	end
 
+	local hitPos: Vector3
+	if hit and hit.T <= worldT then
+		hitPos = Vector3.new(ox, oy, oz) + Vector3.new(dx, dy, dz) * hit.T
+	elseif world then
+		hitPos = world.Position
+	else
+		hitPos = Vector3.new(ox, oy, oz) + Vector3.new(dx, dy, dz) * range
+	end
+
 	push(player)
 	Remotes.get(Config.Remotes.Combat):FireClient(player, "Shot", {
 		Kind = kind,
@@ -406,7 +416,23 @@ local function fire(player: Player, payload: any)
 		Head = isHead,
 		InMag = gun.InMag,
 		Reserve = gun.Reserve,
+		HX = hitPos.X,
+		HY = hitPos.Y,
+		HZ = hitPos.Z,
 	})
+	Remotes.get(Config.Remotes.Combat):FireAllClients("Fx", {
+		UserId = player.UserId,
+		DefId = gun.DefId,
+		Kind = kind,
+		Head = isHead,
+		OX = ox,
+		OY = oy,
+		OZ = oz,
+		HX = hitPos.X,
+		HY = hitPos.Y,
+		HZ = hitPos.Z,
+	})
+	ZombieService.hear(Vector3.new(ox, oy, oz))
 end
 
 local function reload(player: Player)
@@ -429,10 +455,22 @@ local function reload(player: Player)
 	if gun.InMag >= def.MagSize or gun.Reserve <= 0 then
 		return
 	end
-	gun.ReloadingUntil = now + (def.ReloadSeconds or 2)
+	local empty = gun.InMag <= 0
+	local dur = Items.reloadSeconds(def, empty)
+	gun.ReloadingUntil = now + dur
 	push(player)
+	local head = player.Character and player.Character:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		Remotes.get(Config.Remotes.Combat):FireAllClients("ReloadFx", {
+			UserId = player.UserId,
+			Empty = empty,
+			OX = head.Position.X,
+			OY = head.Position.Y,
+			OZ = head.Position.Z,
+		})
+	end
 	local waitFor = gun.ReloadingUntil
-	task.delay(def.ReloadSeconds or 2, function()
+	task.delay(dur, function()
 		if kits[player] ~= kit or gun.ReloadingUntil ~= waitFor then
 			return
 		end
@@ -445,12 +483,25 @@ local function reload(player: Player)
 	end)
 end
 
+local function cancelReload(player: Player)
+	local kit = kits[player]
+	if not kit then
+		return
+	end
+	local gun = kit.Guns[kit.Active]
+	if gun and gun.ReloadingUntil > serverNow() then
+		gun.ReloadingUntil = 0
+		push(player)
+	end
+end
+
 local function selectSlot(player: Player, slot: any)
 	local kit = kits[player]
 	if not kit or type(slot) ~= "string" then
 		return
 	end
 	if kit.Guns[slot] then
+		cancelReload(player)
 		kit.Active = slot
 		push(player)
 	end
@@ -468,6 +519,8 @@ function CombatService.start()
 				fire(player, a)
 			elseif action == "Reload" then
 				reload(player)
+			elseif action == "ReloadCancel" then
+				cancelReload(player)
 			elseif action == "Select" then
 				selectSlot(player, a)
 			end
@@ -475,6 +528,21 @@ function CombatService.start()
 	game:GetService("RunService").Heartbeat:Connect(function()
 		if RaidService.isRunning() then
 			takeSnapshot()
+			-- Soft server cap so sprint can't be pushed past the configured max.
+			for _, player in Players:GetPlayers() do
+				if RaidService.isInRaid(player) then
+					local hum = player.Character
+						and player.Character:FindFirstChildOfClass("Humanoid")
+					if hum then
+						local cap = if player:GetAttribute("ZE_Encumbered") == true
+							then Config.Sprint.HeavySpeed
+							else Config.Sprint.Speed
+						if hum.WalkSpeed > cap + 0.1 then
+							hum.WalkSpeed = cap
+						end
+					end
+				end
+			end
 		end
 	end)
 	Players.PlayerRemoving:Connect(function(player)

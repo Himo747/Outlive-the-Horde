@@ -49,6 +49,19 @@ local Config = {
 		Cooldown = 1.4,
 		WalkSpeed = 12,
 		SleepRange = 140,
+		HearRange = 90, -- authored studs; shots wake zombies in this radius
+		HearMemory = 6,
+	},
+	Sprint = {
+		WalkSpeed = 16,
+		Speed = 24,
+		HeavySpeed = 20, -- backpack with 4+ carry items
+		Max = 100,
+		Drain = 22,
+		Regen = 18,
+		RegenDelay = 0.7,
+		Restart = 20,
+		Fov = 80,
 	},
 	Shop = {},
 	Save = {
@@ -69,7 +82,8 @@ local Config = {
 		Raid = "ZE_Raid", -- server -> client: raid HUD (timer, extract, outcome)
 		Loot = "ZE_Loot", -- client -> server: Take | Close ; server -> client Open/State
 		Open = "ZE_Open", -- server -> client: which station UI to open
-		Combat = "ZE_Combat", -- M3: fire requests / hit confirmations
+		Combat = "ZE_Combat", -- M3: fire requests / hit confirmations / Fx
+		RaidInv = "ZE_RaidInv", -- in-raid inventory: Open | Move | Drop | Use
 	},
 	Tags = {
 		Stash = "ZE_Stash",

@@ -33,7 +33,11 @@ export type Def = {
 	Automatic: boolean?,
 	Range: number?,
 	HeadMul: number?,
-	ReloadSeconds: number?,
+	ReloadSeconds: number?, -- empty-mag reload
+	ReloadTacticalSeconds: number?, -- mag still has rounds
+	ReloadEmptySeconds: number?,
+	Heal: number?, -- meds: total health restored
+	HealSeconds: number?,
 	InnerW: number?, -- backpack carry grid
 	InnerH: number?,
 	Insure: number, -- insurance premium (paid in the lobby before a raid)
@@ -118,6 +122,8 @@ Items.Defs = {
 		Range = 180,
 		HeadMul = 2,
 		ReloadSeconds = 1.6,
+		ReloadTacticalSeconds = 1.15,
+		ReloadEmptySeconds = 1.6,
 		Insure = 800,
 	},
 	SKS = {
@@ -142,6 +148,8 @@ Items.Defs = {
 		Range = 350,
 		HeadMul = 2,
 		ReloadSeconds = 2.2,
+		ReloadTacticalSeconds = 1.7,
+		ReloadEmptySeconds = 2.2,
 		Insure = 2500,
 	},
 	AKM = {
@@ -166,6 +174,8 @@ Items.Defs = {
 		Range = 320,
 		HeadMul = 1.8,
 		ReloadSeconds = 2.4,
+		ReloadTacticalSeconds = 1.8,
+		ReloadEmptySeconds = 2.4,
 		Insure = 4000,
 	},
 	Ammo9x18 = {
@@ -207,6 +217,8 @@ Items.Defs = {
 		Sell = 80,
 		Desc = "Stops a bleed. Weak heal.",
 		Color = { 200, 200, 210 },
+		Heal = 20,
+		HealSeconds = 3,
 		Insure = 0,
 	},
 	Medkit = {
@@ -220,6 +232,8 @@ Items.Defs = {
 		Sell = 700,
 		Desc = "A proper heal.",
 		Color = { 180, 50, 50 },
+		Heal = 55,
+		HealSeconds = 5,
 		Insure = 0,
 	},
 	Bread = {
@@ -252,6 +266,13 @@ Items.Defs = {
 
 function Items.get(id: string): Def?
 	return Items.Defs[id]
+end
+
+function Items.reloadSeconds(def: Def, empty: boolean): number
+	if empty then
+		return def.ReloadEmptySeconds or def.ReloadSeconds or 2
+	end
+	return def.ReloadTacticalSeconds or ((def.ReloadSeconds or 2) * 0.75)
 end
 
 -- Carry grid from an equipped backpack; pockets (2x2) if you brought none.
