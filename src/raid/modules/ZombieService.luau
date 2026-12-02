@@ -1,12 +1,15 @@
 --!strict
--- Lightweight server-authoritative zombies. Straight-line chase with a rare
--- PathfindingService detour if they get stuck. Damage is applied only here.
+-- Server-authoritative zombies. Parented outside the scaled raid model so
+-- Humanoids aren't given a 1.5x scale. Chase with Humanoid:Move; path when
+-- there is no line of sight or they get stuck. Shots wake nearby pack members.
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
+local ZombieBrain = require(ReplicatedStorage.Shared.ZombieBrain)
 local RaidService = require(script.Parent.RaidService)
 
 local ZombieService = {}
@@ -22,25 +25,49 @@ type Zombie = {
 	WanderAt: number,
 	Sleeping: boolean,
 	PathBusy: boolean,
+	HeardUntil: number,
+	HeardPos: Vector3?,
+	Waypoints: { Vector3 },
+	WayI: number,
+	RepathAt: number,
+	GroanAt: number,
+	State: string,
 }
 
 local pack: { Zombie } = {}
 local running = false
+local printedChase = false
+
+local function runtimeFolder(): Folder
+	local existing = Workspace:FindFirstChild("ZE_Runtime")
+	if existing and existing:IsA("Folder") then
+		return existing
+	end
+	local f = Instance.new("Folder")
+	f.Name = "ZE_Runtime"
+	f.Parent = Workspace
+	return f
+end
 
 local function originOf(): Vector3
-	-- In-place raids sit at the configured offset; the standalone place is at 0.
 	local folder = RaidService.getFolder()
 	if folder then
-		local ground = folder:FindFirstChild("Ground")
-		if ground and ground:IsA("BasePart") then
-			-- Ground is centred on the raid origin.
-			local size = RaidLayout.Size
-			local cx = (size.X0 + size.X1) / 2
-			local cz = (size.Z0 + size.Z1) / 2
-			return Vector3.new(ground.Position.X - cx, 0, ground.Position.Z - cz)
-		end
+		return folder:GetPivot().Position
 	end
 	return Vector3.zero
+end
+
+local function setState(z: Zombie, state: string)
+	if z.State ~= state then
+		z.State = state
+		z.Model:SetAttribute("ZE_AI", state)
+		if state == "chase" or state == "path" then
+			if not printedChase then
+				printedChase = true
+				print("[ZE] zombie AI:", state, "at", z.Root.Position)
+			end
+		end
+	end
 end
 
 local function buildOne(parent: Instance, x: number, z: number): Zombie?
@@ -50,16 +77,24 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	m:AddTag(Config.Tags.Zombie)
 	m.Parent = parent
 
+	local start = Vector3.new(origin.X + Config.world(x), origin.Y + 40, origin.Z + Config.world(z))
+	local params = RaycastParams.new()
+	params.FilterDescendantsInstances = { m }
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local hit = Workspace:Raycast(start, Vector3.new(0, -80, 0), params)
+	local y = if hit then hit.Position.Y + 3 else origin.Y + 3
+
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
 	root.Size = Vector3.new(2, 2, 1)
-	root.CFrame = CFrame.new(origin.X + Config.world(x), 3, origin.Z + Config.world(z))
+	root.CFrame = CFrame.new(start.X, y, start.Z)
 	root.Color = Color3.fromRGB(70, 86, 62)
 	root.Material = Enum.Material.SmoothPlastic
 	root.Anchored = false
 	root.CanCollide = true
 	root.Parent = m
 
+	-- R6-style names: a full R15 without Motor6Ds often refuses to walk.
 	local torso = Instance.new("Part")
 	torso.Name = "Torso"
 	torso.Size = Vector3.new(2, 2, 1)
@@ -90,20 +125,23 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 
 	local hum = Instance.new("Humanoid")
 	hum.DisplayName = "Zombie"
+	hum.RigType = Enum.HumanoidRigType.R6
 	hum.MaxHealth = 80
 	hum.Health = 80
 	hum.WalkSpeed = Config.Zombie.WalkSpeed
 	hum.JumpPower = 0
+	hum.JumpHeight = 0
 	hum.HipHeight = 2
+	hum.AutoRotate = true
+	hum.RequiresNeck = false
+	pcall(function()
+		hum.AutomaticScalingEnabled = false
+	end)
 	hum.Parent = m
 	m.PrimaryPart = root
 	pcall(function()
 		root:SetNetworkOwner(nil)
 	end)
-
-	-- Keep them from being flung off the map
-	local att = Instance.new("Attachment")
-	att.Parent = root
 
 	local zombie: Zombie = {
 		Model = m,
@@ -116,18 +154,29 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 		WanderAt = 0,
 		Sleeping = false,
 		PathBusy = false,
+		HeardUntil = 0,
+		HeardPos = nil,
+		Waypoints = {},
+		WayI = 1,
+		RepathAt = 0,
+		GroanAt = 0,
+		State = "idle",
 	}
+	m:SetAttribute("ZE_AI", "idle")
 	hum.Died:Connect(function()
 		zombie.Alive = false
 		root.Color = Color3.fromRGB(40, 40, 38)
 		hum.WalkSpeed = 0
+		hum:Move(Vector3.zero)
+		setState(zombie, "dead")
 	end)
 	return zombie
 end
 
-local function nearestRaidPlayer(pos: Vector3): (Player?, number)
+local function nearestRaidPlayer(pos: Vector3): (Player?, number, BasePart?)
 	local best: Player? = nil
 	local bestD = math.huge
+	local bestRoot: BasePart? = nil
 	for _, player in Players:GetPlayers() do
 		if RaidService.isInRaid(player) then
 			local member = RaidService.getMember(player)
@@ -139,26 +188,56 @@ local function nearestRaidPlayer(pos: Vector3): (Player?, number)
 					if d < bestD then
 						bestD = d
 						best = player
+						bestRoot = root
 					end
 				end
 			end
 		end
 	end
-	return best, bestD
+	return best, bestD, bestRoot
 end
 
-local function detour(z: Zombie, target: Vector3)
-	if z.PathBusy then
+local function hasLos(z: Zombie, target: BasePart): boolean
+	local origin = z.Root.Position + Vector3.new(0, 1.5, 0)
+	local dest = target.Position + Vector3.new(0, 1.5, 0)
+	local delta = dest - origin
+	if delta.Magnitude < 1 then
+		return true
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { z.Model }
+	if target.Parent then
+		table.insert(exclude, target.Parent)
+	end
+	params.FilterDescendantsInstances = exclude
+	local hit = Workspace:Raycast(origin, delta, params)
+	return hit == nil
+end
+
+local function moveToward(z: Zombie, dest: Vector3)
+	local delta = dest - z.Root.Position
+	local flat = Vector3.new(delta.X, 0, delta.Z)
+	if flat.Magnitude < 0.4 then
+		z.Humanoid:Move(Vector3.zero)
+		return
+	end
+	z.Humanoid:Move(flat.Unit)
+end
+
+local function requestPath(z: Zombie, target: Vector3)
+	if z.PathBusy and os.clock() < z.RepathAt then
 		return
 	end
 	z.PathBusy = true
+	z.RepathAt = os.clock() + 1.6
 	task.spawn(function()
 		local ok, path = pcall(function()
 			return PathfindingService:CreatePath({
 				AgentRadius = 2,
 				AgentHeight = 5,
 				AgentCanJump = false,
-				WaypointSpacing = 8,
+				WaypointSpacing = 6,
 			})
 		end)
 		if ok and path then
@@ -167,69 +246,121 @@ local function detour(z: Zombie, target: Vector3)
 			end)
 			if computed and path.Status == Enum.PathStatus.Success then
 				local points = path:GetWaypoints()
-				if #points >= 2 then
-					z.Humanoid:MoveTo(points[2].Position)
-					z.PathBusy = false
-					return
+				local ways: { Vector3 } = {}
+				for i = 2, #points do
+					table.insert(ways, points[i].Position)
 				end
+				z.Waypoints = ways
+				z.WayI = 1
 			end
-		end
-		if z.Alive then
-			z.Humanoid:MoveTo(target)
 		end
 		z.PathBusy = false
 	end)
 end
 
+local function followPathOr(z: Zombie, dest: Vector3)
+	if z.WayI <= #z.Waypoints then
+		local wp = z.Waypoints[z.WayI]
+		local flat = Vector3.new(wp.X - z.Root.Position.X, 0, wp.Z - z.Root.Position.Z)
+		if flat.Magnitude < 3 then
+			z.WayI += 1
+		else
+			moveToward(z, wp)
+			return
+		end
+	end
+	moveToward(z, dest)
+end
+
+function ZombieService.hear(pos: Vector3)
+	local range = Config.world(Config.Zombie.HearRange)
+	local untilT = os.clock() + Config.Zombie.HearMemory
+	for _, z in pack do
+		if z.Alive and (z.Root.Position - pos).Magnitude <= range then
+			z.HeardUntil = untilT
+			z.HeardPos = pos
+		end
+	end
+end
+
 local function tick(dt: number)
 	local now = os.clock()
+	local sleepR = Config.world(Config.Zombie.SleepRange)
+	local aggroR = Config.world(Config.Zombie.AggroRange)
+	local attackR = Config.world(Config.Zombie.AttackRange)
 	for _, z in pack do
 		if not z.Alive or z.Humanoid.Health <= 0 then
 			continue
 		end
-		local player, dist = nearestRaidPlayer(z.Root.Position)
-		if not player or dist > Config.world(Config.Zombie.SleepRange) then
-			z.Sleeping = true
-			z.Humanoid:MoveTo(z.Root.Position)
-			continue
-		end
-		z.Sleeping = false
-		local targetRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-		if not (targetRoot and targetRoot:IsA("BasePart")) then
-			continue
-		end
+		pcall(function()
+			z.Root:SetNetworkOwner(nil)
+		end)
+		local player, dist, targetRoot = nearestRaidPlayer(z.Root.Position)
+		local heard = now < z.HeardUntil and z.HeardPos ~= nil
+		local los = if targetRoot then hasLos(z, targetRoot) else false
 		local moved = (z.Root.Position - z.LastPos).Magnitude
-		if dist <= Config.world(Config.Zombie.AggroRange) then
-			if dist <= Config.world(Config.Zombie.AttackRange) then
-				z.Humanoid:MoveTo(z.Root.Position)
-				if now - z.LastAttack >= Config.Zombie.Cooldown then
-					z.LastAttack = now
-					local hum = player.Character
-						and player.Character:FindFirstChildOfClass("Humanoid")
-					if hum and hum.Health > 0 then
-						hum:TakeDamage(Config.Zombie.Damage)
-					end
-				end
-			else
-				if moved < 0.6 then
-					z.StuckFor += dt
-				else
-					z.StuckFor = 0
-				end
-				if z.StuckFor > 1.4 then
-					z.StuckFor = 0
-					detour(z, targetRoot.Position)
-				else
-					z.Humanoid:MoveTo(targetRoot.Position)
-				end
-			end
+		if moved < 0.5 then
+			z.StuckFor += dt
 		else
-			-- Wander when no one is in aggro, but someone is still in the raid.
-			if now >= z.WanderAt then
-				z.WanderAt = now + 4 + math.random() * 3
-				local off = Vector3.new((math.random() - 0.5) * 24, 0, (math.random() - 0.5) * 24)
-				z.Humanoid:MoveTo(z.Root.Position + off)
+			z.StuckFor = 0
+		end
+		local action = ZombieBrain.decide({
+			HasTarget = player ~= nil,
+			Dist = dist,
+			SleepRange = sleepR,
+			AggroRange = aggroR,
+			AttackRange = attackR,
+			HasLos = los,
+			Heard = heard,
+			Stuck = z.StuckFor > 1.0,
+		})
+		setState(z, action)
+		z.Sleeping = action == "sleep"
+
+		if action == "sleep" then
+			z.Humanoid:Move(Vector3.zero)
+		elseif action == "attack" and player and targetRoot then
+			z.Humanoid:Move(Vector3.zero)
+			local look =
+				Vector3.new(targetRoot.Position.X, z.Root.Position.Y, targetRoot.Position.Z)
+			z.Root.CFrame = CFrame.lookAt(z.Root.Position, look)
+			if now - z.LastAttack >= Config.Zombie.Cooldown then
+				z.LastAttack = now
+				local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					hum:TakeDamage(Config.Zombie.Damage)
+				end
 			end
+		elseif action == "chase" and targetRoot then
+			z.Waypoints = {}
+			moveToward(z, targetRoot.Position)
+		elseif action == "path" then
+			local dest = if targetRoot
+				then targetRoot.Position
+				elseif z.HeardPos then z.HeardPos
+				else z.Root.Position
+			if now >= z.RepathAt or #z.Waypoints == 0 then
+				requestPath(z, dest)
+			end
+			followPathOr(z, dest)
+		else
+			-- wander
+			if now >= z.WanderAt then
+				z.WanderAt = now + 3 + math.random() * 3
+				local off = Vector3.new((math.random() - 0.5) * 30, 0, (math.random() - 0.5) * 30)
+				z.HeardPos = nil
+				moveToward(z, z.Root.Position + off)
+				-- keep walking that way until the next wander tick via last dest
+				z.Waypoints = { z.Root.Position + off }
+				z.WayI = 1
+			else
+				followPathOr(z, z.Root.Position)
+			end
+		end
+
+		if action ~= "sleep" and now >= z.GroanAt then
+			z.GroanAt = now + 6 + math.random() * 8
+			z.Root:SetAttribute("ZE_Groan", now) -- clients can hook; server Attribute replicates
 		end
 		z.LastPos = z.Root.Position
 	end
@@ -239,13 +370,10 @@ function ZombieService.start() end
 
 function ZombieService.armRaid()
 	ZombieService.stop()
-	local folder = RaidService.getFolder()
-	if not folder then
-		return
-	end
+	printedChase = false
 	local packFolder = Instance.new("Folder")
 	packFolder.Name = "Zombies"
-	packFolder.Parent = folder
+	packFolder.Parent = runtimeFolder()
 	local n = math.min(Config.Zombie.MaxActive, #RaidLayout.ZombieSpawns)
 	for i = 1, n do
 		local s = RaidLayout.ZombieSpawns[i]
@@ -255,10 +383,11 @@ function ZombieService.armRaid()
 		end
 	end
 	running = true
+	print("[ZE] zombies armed:", #pack, "parent=workspace.ZE_Runtime (unscaled)")
 	task.spawn(function()
 		local last = os.clock()
 		while running do
-			task.wait(0.25)
+			task.wait(0.2)
 			local now = os.clock()
 			local dt = now - last
 			last = now
