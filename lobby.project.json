@@ -22,7 +22,11 @@
         "$path": "src/lobby/client"
       },
       "$properties": {
-        "EnableMouseLockOption": true
+        "EnableMouseLockOption": false,
+        "CameraMode": "LockFirstPerson",
+        "CameraMinZoomDistance": 0.5,
+        "CameraMaxZoomDistance": 0.5,
+        "GameSettingsAvatar": "R15"
       }
     },
     "Workspace": {

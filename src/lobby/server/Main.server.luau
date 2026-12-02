@@ -1,6 +1,7 @@
 --!strict
 -- Lobby entry. Build the courtyard, then start services in dependency order.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local AvatarScale = require(ReplicatedStorage.Shared.AvatarScale)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local LobbyService = require(script.Parent.LobbyService)
@@ -13,6 +14,7 @@ for _, name in Config.Remotes :: { [string]: string } do
 	Remotes.get(name)
 end
 
+AvatarScale.start()
 MapBuilder.build(workspace)
 ProfileService.start()
 LobbyService.start()

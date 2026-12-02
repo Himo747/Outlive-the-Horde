@@ -44,7 +44,7 @@ export type Member = {
 
 type Raid = {
 	Id: string,
-	Folder: Folder,
+	Folder: Model,
 	InPlace: boolean,
 	EndsAt: number,
 	Members: { [Player]: Member },
@@ -75,7 +75,7 @@ function RaidService.getMember(player: Player): Member?
 	return r.Members[player]
 end
 
-function RaidService.getFolder(): Folder?
+function RaidService.getFolder(): Model?
 	local r = raid
 	return if r then r.Folder else nil
 end

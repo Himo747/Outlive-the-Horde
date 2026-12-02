@@ -1,6 +1,15 @@
 --!strict
 -- Tunables. Place IDs stay 0 until the Universe exists; Studio then uses the in-place raid fallback.
 local Config = {
+	-- Greybox was authored too small for an R15 (~5–5.5 studs). World.Scale is applied
+	-- by the map builders (Model:ScaleTo). Lua distances use Config.world().
+	-- Doors become ~7.5 tall, house storeys ~12, after also raising panel-block floors.
+	World = {
+		Scale = 1.5,
+		AvatarMinHeight = 5,
+		AvatarMaxHeight = 6.5, -- classic ~5, more humanoid ~6–6.5 (Avatar Settings docs)
+		AvatarTargetHeight = 5.5,
+	},
 	PlaceIds = {
 		Lobby = 0, -- TODO: lobby Place ID (Creator Hub)
 		Raid = 0, -- TODO: raid Place ID
@@ -76,7 +85,11 @@ local Config = {
 		BodyBag = "ZE_BodyBag",
 		Zombie = "ZE_Zombie",
 	},
-	InteractDistance = 10,
+	InteractDistance = 10, -- authored studs; use Config.world() at runtime
 }
+
+function Config.world(n: number): number
+	return n * Config.World.Scale
+end
 
 return Config

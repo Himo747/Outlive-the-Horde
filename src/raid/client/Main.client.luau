@@ -1,13 +1,12 @@
 --!strict
 -- Raid client: first-person camera and the raid HUD (timer, extract hold).
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CombatClient = require(ReplicatedStorage.Shared.CombatClient)
+local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local RaidHud = require(ReplicatedStorage.Shared.RaidHud)
 
-local player = Players.LocalPlayer
-player.CameraMode = Enum.CameraMode.LockFirstPerson
+MouseLock.start()
 
 RaidHud.start()
 CombatClient.start()

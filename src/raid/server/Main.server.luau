@@ -6,6 +6,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local AvatarScale = require(ReplicatedStorage.Shared.AvatarScale)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local CombatService = require(script.Parent.RaidModules.CombatService)
@@ -76,6 +77,7 @@ local function startSandbox()
 	ZombieService.armRaid()
 end
 
+AvatarScale.start()
 CombatService.start()
 LootService.start()
 ZombieService.start()

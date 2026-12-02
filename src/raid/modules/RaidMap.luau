@@ -234,15 +234,16 @@ local function dummy(parent: Instance, x: number, z: number, origin: Vector3)
 	local m = Instance.new("Model")
 	m.Name = "Dummy"
 	m.Parent = parent
+	-- R15-sized (~5.2 studs); placed after ScaleTo.
 	local root = box(
 		m,
 		"Root",
 		origin.X + x,
-		2.6,
+		3,
 		origin.Z + z,
-		1.4,
-		2.8,
-		0.8,
+		2,
+		2,
+		1,
 		Color3.fromRGB(160, 80, 70),
 		Enum.Material.SmoothPlastic
 	)
@@ -252,13 +253,13 @@ local function dummy(parent: Instance, x: number, z: number, origin: Vector3)
 		0,
 		0,
 		0,
-		1.1,
-		1.1,
-		1.1,
+		1.2,
+		1.2,
+		1.2,
 		Color3.fromRGB(180, 160, 140),
 		Enum.Material.SmoothPlastic
 	)
-	head.CFrame = root.CFrame * CFrame.new(0, 2, 0)
+	head.CFrame = root.CFrame * CFrame.new(0, 1.55, 0)
 	root:AddTag(Config.Tags.Dummy)
 	Util.billboard(root, "TARGET", Vector3.new(0, 2.6, 0))
 	m.PrimaryPart = root
@@ -271,10 +272,10 @@ function RaidMap.origin(inPlace: boolean): Vector3
 	return Vector3.zero
 end
 
-function RaidMap.build(parent: Instance, inPlace: boolean): Folder
+function RaidMap.build(parent: Instance, inPlace: boolean): Model
 	applyLighting()
 	local origin = RaidMap.origin(inPlace)
-	local root = Instance.new("Folder")
+	local root = Instance.new("Model")
 	root.Name = "Raid"
 	root.Parent = parent
 
@@ -424,11 +425,6 @@ function RaidMap.build(parent: Instance, inPlace: boolean): Folder
 		p:AddTag(Config.Tags.RaidSpawn)
 	end
 
-	-- Practice dummies in the square (M3 uses these; harmless in M2)
-	dummy(root, 8, 8, origin)
-	dummy(root, -8, 12, origin)
-	dummy(root, 14, -6, origin)
-
 	if not inPlace and not workspace:FindFirstChildWhichIsA("SpawnLocation") then
 		local spawn = Instance.new("SpawnLocation")
 		spawn.Name = "RaidFallbackSpawn"
@@ -441,10 +437,18 @@ function RaidMap.build(parent: Instance, inPlace: boolean): Folder
 		spawn.Parent = root
 	end
 
+	root.WorldPivot = CFrame.new(origin)
+	root:ScaleTo(Config.World.Scale)
+
+	-- Dummies stay R15-sized (added after ScaleTo).
+	dummy(root, Config.world(8), Config.world(8), origin)
+	dummy(root, Config.world(-8), Config.world(12), origin)
+	dummy(root, Config.world(14), Config.world(-6), origin)
+
 	return root
 end
 
-function RaidMap.destroy(folder: Folder?)
+function RaidMap.destroy(folder: Instance?)
 	if folder then
 		folder:Destroy()
 	end

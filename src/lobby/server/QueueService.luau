@@ -365,7 +365,7 @@ function QueueService.start()
 					if RaidService.isInRaid(player) then
 						onPad[player] = false
 					else
-						local here = Util.playerNear(player, pad, 12)
+						local here = Util.playerNear(player, pad, Config.world(12))
 						onPad[player] = here
 						LobbyService.markQueue(player, here)
 					end

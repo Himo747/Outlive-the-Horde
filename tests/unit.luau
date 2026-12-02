@@ -59,6 +59,7 @@ local ProfileSchema = loadShared("ProfileSchema")
 local RaidLayout = loadShared("RaidLayout")
 local RaidOutcome = loadShared("RaidOutcome")
 local CombatMath = loadShared("CombatMath")
+local Config = loadShared("Config")
 local LootTables = loadShared("LootTables")
 
 local failures, passes = 0, 0
@@ -367,6 +368,18 @@ do
 		end
 	end
 	check("zombies: spawns in bounds and off extracts", far)
+end
+
+-- ── World scale ──
+do
+	check("world: scale is 1.5", Config.World.Scale == 1.5)
+	check("world: 10 authored studs become 15", Config.world(10) == 15)
+	check("world: house door 5 becomes 7.5 (R15-friendly)", Config.world(5) == 7.5)
+	check("world: storey 8 becomes 12", Config.world(8) == 12)
+	check(
+		"world: avatar cap is the humanoid band",
+		Config.World.AvatarMaxHeight == 6.5 and Config.World.AvatarMinHeight == 5
+	)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

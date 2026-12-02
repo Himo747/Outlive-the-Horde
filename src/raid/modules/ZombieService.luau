@@ -53,7 +53,7 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	local root = Instance.new("Part")
 	root.Name = "HumanoidRootPart"
 	root.Size = Vector3.new(2, 2, 1)
-	root.CFrame = CFrame.new(origin.X + x, 3, origin.Z + z)
+	root.CFrame = CFrame.new(origin.X + Config.world(x), 3, origin.Z + Config.world(z))
 	root.Color = Color3.fromRGB(70, 86, 62)
 	root.Material = Enum.Material.SmoothPlastic
 	root.Anchored = false
@@ -188,7 +188,7 @@ local function tick(dt: number)
 			continue
 		end
 		local player, dist = nearestRaidPlayer(z.Root.Position)
-		if not player or dist > Config.Zombie.SleepRange then
+		if not player or dist > Config.world(Config.Zombie.SleepRange) then
 			z.Sleeping = true
 			z.Humanoid:MoveTo(z.Root.Position)
 			continue
@@ -199,8 +199,8 @@ local function tick(dt: number)
 			continue
 		end
 		local moved = (z.Root.Position - z.LastPos).Magnitude
-		if dist <= Config.Zombie.AggroRange then
-			if dist <= Config.Zombie.AttackRange then
+		if dist <= Config.world(Config.Zombie.AggroRange) then
+			if dist <= Config.world(Config.Zombie.AttackRange) then
 				z.Humanoid:MoveTo(z.Root.Position)
 				if now - z.LastAttack >= Config.Zombie.Cooldown then
 					z.LastAttack = now

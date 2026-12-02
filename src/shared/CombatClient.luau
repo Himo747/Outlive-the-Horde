@@ -9,6 +9,7 @@ local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Items = require(ReplicatedStorage.Shared.Items)
+local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local CombatClient = {}
@@ -151,7 +152,7 @@ function CombatClient.start()
 	end
 
 	local function fireOnce()
-		if not inRaidNow() or state.Reloading or not state.DefId then
+		if not inRaidNow() or state.Reloading or not state.DefId or MouseLock.isFree() then
 			return
 		end
 		local def = Items.get(state.DefId :: string)

@@ -70,7 +70,13 @@ local function wirePrompt(part: BasePart)
 		return
 	end
 	local label = if part:HasTag(Config.Tags.BodyBag) then "Body bag" else kindOf(part)
-	Util.prompt(part, label, "Search", Config.Loot.SearchHold, Config.InteractDistance)
+	Util.prompt(
+		part,
+		label,
+		"Search",
+		Config.Loot.SearchHold,
+		Config.world(Config.InteractDistance)
+	)
 	Util.billboard(part, string.upper(label), Vector3.new(0, 2.2, 0))
 end
 
@@ -139,7 +145,7 @@ local function pushOpen(player: Player, box: Box, member: RaidService.Member)
 end
 
 local function nearBox(player: Player, part: BasePart): boolean
-	return Util.playerNear(player, part, Config.InteractDistance + 4)
+	return Util.playerNear(player, part, Config.world(Config.InteractDistance + 4))
 end
 
 local function markLooted(ownerUserId: number, instId: string, raidId: string)

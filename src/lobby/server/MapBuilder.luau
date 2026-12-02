@@ -70,7 +70,8 @@ local function panelBlock(
 	local m = Instance.new("Model")
 	m.Name = name
 	m.Parent = parent
-	local h = 18
+	-- Five storeys at ~8 authored studs each; after World.Scale that is ~12 per floor.
+	local h = 40
 	local cf = CFrame.new(cx, h / 2, cz) * CFrame.Angles(0, yaw, 0)
 	part(m, "Body", Vector3.new(sx, h, sz), cf, C.Panel, Enum.Material.Concrete)
 	part(
@@ -106,8 +107,8 @@ local function panelBlock(
 end
 
 local function birch(parent: Instance, x: number, z: number)
-	box(parent, "Trunk", x, 4, z, 0.6, 8, 0.6, C.Bark, Enum.Material.Wood)
-	box(parent, "Crown", x, 9, z, 5, 4, 5, Color3.fromRGB(150, 150, 148), Enum.Material.Grass)
+	box(parent, "Trunk", x, 6, z, 0.7, 12, 0.7, C.Bark, Enum.Material.Wood)
+	box(parent, "Crown", x, 13, z, 7, 5, 7, Color3.fromRGB(150, 150, 148), Enum.Material.Grass)
 end
 
 local function mannequin(
@@ -120,32 +121,26 @@ local function mannequin(
 	local m = Instance.new("Model")
 	m.Name = name
 	m.Parent = parent
-	local root = box(
-		m,
-		"Root",
-		x,
-		2.6,
-		z,
-		1.4,
-		2.8,
-		0.8,
-		Color3.fromRGB(50, 54, 58),
-		Enum.Material.SmoothPlastic
-	)
+	-- Torso + head, about 5.2 studs tall (classic R15).
+	local root =
+		box(m, "Root", x, 3, z, 2, 2, 1, Color3.fromRGB(50, 54, 58), Enum.Material.SmoothPlastic)
 	root.CFrame = CFrame.lookAt(root.Position, root.Position + facing)
+	local hip =
+		box(m, "Hip", 0, 0, 0, 1.6, 1, 0.9, Color3.fromRGB(45, 48, 52), Enum.Material.SmoothPlastic)
+	hip.CFrame = root.CFrame * CFrame.new(0, -1.4, 0)
 	local head = box(
 		m,
 		"Head",
 		0,
 		0,
 		0,
-		1.1,
-		1.1,
-		1.1,
+		1.2,
+		1.2,
+		1.2,
 		Color3.fromRGB(180, 160, 140),
 		Enum.Material.SmoothPlastic
 	)
-	head.CFrame = root.CFrame * CFrame.new(0, 2, 0)
+	head.CFrame = root.CFrame * CFrame.new(0, 1.55, 0)
 	m.PrimaryPart = root
 	return root
 end
@@ -199,7 +194,7 @@ end
 
 function MapBuilder.build(parent: Instance)
 	applyLighting()
-	local root = Instance.new("Folder")
+	local root = Instance.new("Model")
 	root.Name = "Lobby"
 	root.Parent = parent
 
@@ -223,36 +218,31 @@ function MapBuilder.build(parent: Instance)
 	local stash = box(root, "StashCage", -22, 2, -6, 8, 4, 6, C.Metal, Enum.Material.DiamondPlate)
 	stash:AddTag(Config.Tags.Stash)
 	Util.billboard(stash, "STASH", Vector3.new(0, 3.2, 0))
-	Util.prompt(stash, "Stash", "Open", 0, Config.InteractDistance)
+	Util.prompt(stash, "Stash", "Open", 0, Config.world(Config.InteractDistance))
 
 	-- Vendor kiosk
 	local _kiosk =
 		box(root, "Kiosk", 22, 2.5, -8, 8, 5, 6, Color3.fromRGB(86, 70, 54), Enum.Material.Wood)
 	box(root, "KioskRoof", 22, 5.4, -8, 9, 0.4, 7, C.Roof, Enum.Material.Metal)
-	local vendor = mannequin(root, "Vendor", 22, -5, Vector3.new(0, 0, 1))
-	vendor:AddTag(Config.Tags.Shop)
-	Util.billboard(vendor, "VENDOR", Vector3.new(0, 2.4, 0))
-	Util.prompt(vendor, "Vendor", "Trade", 0, Config.InteractDistance)
-
-	-- Quartermaster
-	local qm = mannequin(root, "Quartermaster", 0, -22, Vector3.new(0, 0, 1))
-	qm:AddTag(Config.Tags.QuestGiver)
-	Util.billboard(qm, "QUARTERMASTER", Vector3.new(0, 2.4, 0))
-	Util.prompt(qm, "Quartermaster", "Talk", 0, Config.InteractDistance)
-
 	-- Gear-up bench
 	local bench =
 		box(root, "GearBench", -22, 1.6, 16, 8, 2.2, 3.2, C.Wood, Enum.Material.WoodPlanks)
 	bench:AddTag(Config.Tags.Bench)
 	Util.billboard(bench, "GEAR UP", Vector3.new(0, 2.4, 0))
-	Util.prompt(bench, "Gear bench", "Prepare loadout", 0, Config.InteractDistance)
+	Util.prompt(bench, "Gear bench", "Prepare loadout", 0, Config.world(Config.InteractDistance))
 
 	-- Queue pad + bus-gate frame
 	local pad =
 		box(root, "QueuePad", 24, 1.05, 28, 18, 0.12, 18, C.Yellow, Enum.Material.SmoothPlastic)
 	pad:AddTag(Config.Tags.QueuePad)
 	Util.billboard(pad, "RAID QUEUE", Vector3.new(0, 4, 0))
-	Util.prompt(pad, "Queue pad", "Start raid countdown", 0.4, Config.InteractDistance + 4)
+	Util.prompt(
+		pad,
+		"Queue pad",
+		"Start raid countdown",
+		0.4,
+		Config.world(Config.InteractDistance + 4)
+	)
 	box(root, "GatePostL", 16, 4, 37, 0.8, 8, 0.8, C.Metal, Enum.Material.Metal)
 	box(root, "GatePostR", 32, 4, 37, 0.8, 8, 0.8, C.Metal, Enum.Material.Metal)
 	box(root, "GateBeam", 24, 8.2, 37, 17, 0.6, 0.6, C.Metal, Enum.Material.Metal)
@@ -311,6 +301,21 @@ function MapBuilder.build(parent: Instance)
 		Color3.fromRGB(110, 70, 50),
 		Enum.Material.CorrodedMetal
 	)
+
+	root.WorldPivot = CFrame.new()
+	root:ScaleTo(Config.World.Scale)
+
+	-- NPCs are R15-sized and added after ScaleTo so they stay ~5.2 studs tall.
+	local vendor =
+		mannequin(root, "Vendor", Config.world(22), Config.world(-5), Vector3.new(0, 0, 1))
+	vendor:AddTag(Config.Tags.Shop)
+	Util.billboard(vendor, "VENDOR", Vector3.new(0, 2.4, 0))
+	Util.prompt(vendor, "Vendor", "Trade", 0, Config.world(Config.InteractDistance))
+	local qm =
+		mannequin(root, "Quartermaster", Config.world(0), Config.world(-22), Vector3.new(0, 0, 1))
+	qm:AddTag(Config.Tags.QuestGiver)
+	Util.billboard(qm, "QUARTERMASTER", Vector3.new(0, 2.4, 0))
+	Util.prompt(qm, "Quartermaster", "Talk", 0, Config.world(Config.InteractDistance))
 end
 
 return MapBuilder

@@ -34,7 +34,10 @@ end
 
 local function nearTag(player: Player, tag: string): BasePart?
 	for _, inst in CollectionService:GetTagged(tag) do
-		if inst:IsA("BasePart") and Util.playerNear(player, inst, Config.InteractDistance + 4) then
+		if
+			inst:IsA("BasePart")
+			and Util.playerNear(player, inst, Config.world(Config.InteractDistance + 4))
+		then
 			return inst
 		end
 	end
@@ -389,7 +392,7 @@ function LobbyService.start()
 				return
 			end
 			pp.Triggered:Connect(function(player: Player)
-				if not Util.playerNear(player, inst, Config.InteractDistance + 4) then
+				if not Util.playerNear(player, inst, Config.world(Config.InteractDistance + 4)) then
 					return
 				end
 				if kind == "Queue" then

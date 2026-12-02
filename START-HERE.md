@@ -24,6 +24,8 @@ git pull
 
 That serves `default.project.json` (the lobby). Open a blank or lobby place in Roblox Studio, click **Connect** in the Rojo plugin, and press Play.
 
+The camera is locked first-person. That pins the cursor to the center of the screen so you can look around. **Hold Left Alt** to free the cursor (or just open a menu — stash, vendor, bench, quests, party invite, loot window). Release Alt / close the menu to look around again. World prompts (E / ProximityPrompts) still work either way.
+
 **You do not need to publish a Universe to test the loop in Studio.** `Config.PlaceIds` are still `0`. The lobby runs an **in-place raid**: after the countdown the character is moved to a grey Russian town about 2800 studs away (fenced so you can't walk back), and extract/death drops you back on the courtyard spawn. Profiles, insurance, loot, and quests all commit in this same Play session.
 
 Studio-only shortcuts:

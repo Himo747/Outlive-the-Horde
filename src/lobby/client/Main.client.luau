@@ -10,12 +10,13 @@ local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local Quests = require(ReplicatedStorage.Shared.Quests)
+local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui") :: PlayerGui
 
-player.CameraMode = Enum.CameraMode.LockFirstPerson
+MouseLock.start()
 
 local profile: ProfileSchema.Profile? = nil
 local saveMode = "Memory"
@@ -206,10 +207,12 @@ declineBtn.Position = UDim2.new(1, -70, 0.5, -16)
 acceptBtn.Activated:Connect(function()
 	Remotes.get(Config.Remotes.Party):FireServer("Accept")
 	inviteBanner.Visible = false
+	MouseLock.set("Invite", false)
 end)
 declineBtn.Activated:Connect(function()
 	Remotes.get(Config.Remotes.Party):FireServer("Decline")
 	inviteBanner.Visible = false
+	MouseLock.set("Invite", false)
 end)
 
 -- ───────────────────────── station panel ─────────────────────────
@@ -275,6 +278,7 @@ local function close()
 	openKind = nil
 	dragging = nil
 	ui.Enabled = false
+	MouseLock.set("Station", false)
 end
 closeBtn.Activated:Connect(close)
 
@@ -670,6 +674,7 @@ end)
 local function show(kind: string)
 	openKind = kind
 	ui.Enabled = true
+	MouseLock.set("Station", true)
 	closeContext.Enabled = true
 	rotateContext.Enabled = kind ~= "Quest"
 	rebuild()
@@ -721,6 +726,7 @@ Remotes.get(Config.Remotes.Party).OnClientEvent:Connect(function(kind: unknown, 
 	elseif kind == "Invite" and type(a) == "string" then
 		inviteText.Text = a .. " invited you to a party."
 		inviteBanner.Visible = true
+		MouseLock.set("Invite", true)
 	end
 end)
 

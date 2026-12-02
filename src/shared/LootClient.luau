@@ -5,6 +5,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Items = require(ReplicatedStorage.Shared.Items)
+local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local LootClient = {}
@@ -127,6 +128,7 @@ function LootClient.start()
 	local function hide()
 		gui.Enabled = false
 		ctx.Enabled = false
+		MouseLock.set("Loot", false)
 		Remotes.get(Config.Remotes.Loot):FireServer("Close")
 	end
 	close.Activated:Connect(hide)
@@ -212,6 +214,7 @@ function LootClient.start()
 		rightTitle.Text = if cap > 0 then `PACK  {used} stacks` else "PACK"
 		gui.Enabled = true
 		ctx.Enabled = true
+		MouseLock.set("Loot", true)
 	end
 
 	Remotes.get(Config.Remotes.Loot).OnClientEvent:Connect(function(kind: unknown, payload: any)
