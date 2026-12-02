@@ -97,6 +97,9 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	hum.HipHeight = 2
 	hum.Parent = m
 	m.PrimaryPart = root
+	pcall(function()
+		root:SetNetworkOwner(nil)
+	end)
 
 	-- Keep them from being flung off the map
 	local att = Instance.new("Attachment")

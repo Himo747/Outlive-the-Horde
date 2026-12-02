@@ -614,7 +614,8 @@ UserInputService.InputChanged:Connect(function(input)
 			local w, h = Grid.size(def, dragging.R)
 			ghost.Size = UDim2.fromOffset(w * CELL, h * CELL)
 			local loc = UserInputService:GetMouseLocation()
-			ghost.Position = UDim2.fromOffset(loc.X, loc.Y)
+			local inset = game:GetService("GuiService"):GetGuiInset()
+			ghost.Position = UDim2.fromOffset(loc.X - inset.X, loc.Y - inset.Y)
 		end
 	end
 end)

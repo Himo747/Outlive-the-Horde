@@ -79,7 +79,7 @@ Camera is locked first-person. All of this is server-checked; the UI only sends 
 
 1. Stand on the pad and use the proximity prompt **Start raid countdown**. The 2-minute countdown (8s in Studio) starts only then, not when you walk in. Leave the pad to drop out; if the pad empties, the countdown cancels. Max 20. Squadmates not on the pad stay behind and get a toast.
 2. When it hits 0 you are moved to the **raid town** (houses, roads, two green EXTRACT pads, a 30:00 timer). Spawns are spread around the edge.
-3. Walk into a green extract and **stand still for 8 seconds**. You return to the courtyard. Equipped loadout (and any loot, see M4) is committed back. Death (or the 30-minute timeout) drops a body bag; uninsured brought gear is lost; insured gear returns **after the raid ends** if nobody looted those items off the bag.
+3. Walk into a green extract and **stand still for 8 seconds** (taking damage resets the hold). You return to the courtyard. Equipped loadout (and any loot, see M4) is committed back. Death (or the 30-minute timeout) drops a body bag; uninsured brought gear is lost; insured gear returns **after the raid ends** if nobody looted those items off the bag.
 4. Tutorial steps Raid and Extract complete on this path (Loot completes when you search a container).
 
 ### M3 — guns (raid only)

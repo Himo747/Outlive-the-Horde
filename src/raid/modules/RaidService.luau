@@ -327,6 +327,15 @@ local function hookDeath(member: Member)
 		if not hum or not hum:IsA("Humanoid") then
 			return
 		end
+		local lastHp = hum.Health
+		hum.HealthChanged:Connect(function(hp: number)
+			local prev = lastHp
+			lastHp = hp
+			if member.Status == "Alive" and member.HoldT > 0 and hp < prev - 0.5 then
+				member.HoldT = 0
+				notify(member.Player, "Extract cancelled — you took damage")
+			end
+		end)
 		hum.Died:Connect(function()
 			if member.Status ~= "Alive" then
 				return
