@@ -203,17 +203,40 @@ function CombatFX.dryFire(position: Vector3)
 end
 
 function CombatFX.reload(position: Vector3, empty: boolean)
+	-- Mag-out / mag-in / bolt are all verified ProSoundEffects public-domain IDs.
 	if empty then
-		Audio.playAt(position, Sounds.ReloadClip, { Volume = 0.85, Speed = 1, Min = 6, Max = 50 })
-		task.delay(0.35, function()
-			Audio.playAt(position, Sounds.Reload, { Volume = 0.9, Speed = 1, Min = 6, Max = 50 })
+		Audio.playAt(
+			position,
+			Sounds.ReloadMagOut,
+			{ Volume = 1, Speed = Audio.vary(1, 0.03), Min = 6, Max = 60 }
+		)
+		task.delay(0.45, function()
+			Audio.playAt(
+				position,
+				Sounds.ReloadMagIn,
+				{ Volume = 1, Speed = Audio.vary(1, 0.03), Min = 6, Max = 60 }
+			)
+		end)
+		task.delay(1.0, function()
+			Audio.playAt(
+				position,
+				Sounds.ReloadBolt,
+				{ Volume = 0.9, Speed = Audio.vary(1, 0.04), Min = 6, Max = 50 }
+			)
 		end)
 	else
 		Audio.playAt(
 			position,
 			Sounds.Reload,
-			{ Volume = 0.9, Speed = Audio.vary(1, 0.04), Min = 6, Max = 50 }
+			{ Volume = 1, Speed = Audio.vary(1, 0.04), Min = 6, Max = 60 }
 		)
+		task.delay(0.55, function()
+			Audio.playAt(
+				position,
+				Sounds.ReloadMagIn,
+				{ Volume = 0.95, Speed = Audio.vary(1, 0.03), Min = 6, Max = 60 }
+			)
+		end)
 	end
 end
 
