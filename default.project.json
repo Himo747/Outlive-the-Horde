@@ -1,0 +1,29 @@
+{
+  "name": "zombie-extraction-lobby",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$path": "src/lobby/server"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$path": "src/lobby/client"
+      },
+      "$properties": {
+        "EnableMouseLockOption": true
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace"
+    }
+  }
+}

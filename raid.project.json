@@ -1,0 +1,29 @@
+{
+  "name": "zombie-extraction-raid",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "Shared": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$path": "src/raid/server"
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$path": "src/raid/client"
+      },
+      "$properties": {
+        "EnableMouseLockOption": true
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace"
+    }
+  }
+}
