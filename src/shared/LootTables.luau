@@ -7,7 +7,13 @@ local LootTables = {}
 export type Rarity = "Common" | "Uncommon" | "Rare" | "Epic"
 export type Row = { DefId: string, Weight: number, Min: number, Max: number, Rarity: Rarity }
 export type Drop = { DefId: string, Count: number, Rarity: Rarity }
-export type Table = { Id: string, RollsMin: number, RollsMax: number, Rows: { Row } }
+export type Table = {
+	Id: string,
+	RollsMin: number,
+	RollsMax: number,
+	Rows: { Row },
+	EmptyChance: number?,
+}
 
 local function makeRow(
 	defId: string,
@@ -72,6 +78,21 @@ LootTables.Defs = {
 			makeRow("Bandage", 6, 1, 2, "Common"),
 		},
 	},
+	-- Mostly empty pockets: ~35% chance of 1–2 small items.
+	Zombie = {
+		Id = "Zombie",
+		EmptyChance = 0.65,
+		RollsMin = 1,
+		RollsMax = 2,
+		Rows = {
+			makeRow("Bandage", 30, 1, 2, "Common"),
+			makeRow("Ammo9x18", 22, 8, 16, "Common"),
+			makeRow("Bread", 16, 1, 1, "Common"),
+			makeRow("Ammo762x39", 14, 5, 10, "Uncommon"),
+			makeRow("AntiqueWatch", 10, 1, 1, "Rare"),
+			makeRow("Medkit", 8, 1, 1, "Uncommon"),
+		},
+	},
 } :: { [string]: Table }
 
 function LootTables.get(kind: string): Table?
@@ -108,6 +129,10 @@ end
 function LootTables.roll(kind: string, rng: () -> number): { Drop }
 	local def = LootTables.get(kind)
 	if not def then
+		return {}
+	end
+	local emptyChance = def.EmptyChance or 0
+	if emptyChance > 0 and rng() < emptyChance then
 		return {}
 	end
 	local rolls = def.RollsMin

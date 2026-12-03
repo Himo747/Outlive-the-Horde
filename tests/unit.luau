@@ -64,6 +64,7 @@ local ZombieBrain = loadShared("ZombieBrain")
 local Stamina = loadShared("Stamina")
 local Sounds = loadShared("Sounds")
 local LootTables = loadShared("LootTables")
+local HouseInterior = loadShared("HouseInterior")
 local InventoryOpen = loadShared("InventoryOpen")
 local ZombieHit = loadShared("ZombieHit")
 local Stance = loadShared("Stance")
@@ -356,6 +357,67 @@ do
 		return 0.999
 	end)
 	check("loot: high rng still returns a known def", Items.get(always[1].DefId) ~= nil)
+	check("loot: zombie table exists", LootTables.get("Zombie") ~= nil)
+	local zEmpty = LootTables.roll("Zombie", function()
+		return 0
+	end)
+	check("loot: zombie pockets are often empty", #zEmpty == 0)
+	local n = 0
+	local function afterEmpty(): number
+		n += 1
+		-- first draw is EmptyChance (0.7 >= 0.65 → has loot); later draws pick row/count
+		return if n == 1 then 0.7 else 0
+	end
+	local zLoot = LootTables.roll("Zombie", afterEmpty)
+	check("loot: zombie can drop 1–2 items", #zLoot >= 1 and #zLoot <= 2)
+	check("loot: zombie drop is a known def", #zLoot == 0 or Items.get(zLoot[1].DefId) ~= nil)
+
+	-- Every house's crates/cabinets/safes sit fully inside the interior AABB.
+	local allInside = true
+	local counted = 0
+	for _, house in RaidLayout.Houses do
+		local bounds = HouseInterior.interior(house.SX, house.SZ)
+		local boxes = HouseInterior.containers(house)
+		if #boxes < 2 then
+			allInside = false
+		end
+		for _, box in boxes do
+			counted += 1
+			if not HouseInterior.contains(bounds, box) then
+				allInside = false
+				print("FAIL crate", house.Kind, box.Name, box.LX, box.LZ, "sz", house.SX, house.SZ)
+			end
+			-- Also must not reach the raw wall plane (wall thickness + margin).
+			local wall = HouseInterior.WallT
+			if math.abs(box.LZ) + box.SZ / 2 > house.SZ / 2 - wall then
+				allInside = false
+			end
+			if math.abs(box.LX) + box.SX / 2 > house.SX / 2 - wall then
+				allInside = false
+			end
+		end
+	end
+	check("loot: every house has containers", counted >= #RaidLayout.Houses * 2)
+	check("loot: crate AABBs lie inside interior bounds", allInside)
+	local shop = nil
+	for _, h in RaidLayout.Houses do
+		if h.Kind == "Shop" then
+			shop = h
+			break
+		end
+	end
+	check("loot: shop (smallest) is in the layout", shop ~= nil)
+	if shop then
+		local bounds = HouseInterior.interior(shop.SX, shop.SZ)
+		local okShop = true
+		for _, box in HouseInterior.containers(shop) do
+			if not HouseInterior.contains(bounds, box) then
+				okShop = false
+			end
+		end
+		check("loot: shop crates fit the tightest interior", okShop)
+	end
+
 	check("zombies: enough spawn points", #RaidLayout.ZombieSpawns >= 10)
 	check(
 		"zombies: spawn points are spaced",
@@ -381,6 +443,9 @@ do
 	check("world: scale is 1.5", Config.World.Scale == 1.5)
 	check("world: 10 authored studs become 15", Config.world(10) == 15)
 	check("world: house door 5 becomes 7.5 (R15-friendly)", Config.world(5) == 7.5)
+	check("door: authored height matches world check", HouseInterior.DoorH == 5)
+	check("audio: door creak is set", Sounds.Door == 9114135682)
+	check("loot: corpse lasts until looted or 90s", Config.Loot.CorpseSeconds == 90)
 	check("world: storey 8 becomes 12", Config.world(8) == 12)
 	check(
 		"world: avatar cap is the humanoid band",

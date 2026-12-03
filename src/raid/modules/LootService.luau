@@ -4,6 +4,7 @@
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Grid = require(ReplicatedStorage.Shared.Grid)
@@ -41,7 +42,14 @@ local function kindOf(part: BasePart): string
 	local k = part:GetAttribute("LootKind")
 	if
 		type(k) == "string"
-		and (k == "Crate" or k == "Cabinet" or k == "Safe" or k == "WeaponBox" or k == "Body")
+		and (
+			k == "Crate"
+			or k == "Cabinet"
+			or k == "Safe"
+			or k == "WeaponBox"
+			or k == "Body"
+			or k == "Zombie"
+		)
 	then
 		return k
 	end
@@ -69,13 +77,18 @@ local function wirePrompt(part: BasePart)
 	if part:FindFirstChildOfClass("ProximityPrompt") then
 		return
 	end
-	local label = if part:HasTag(Config.Tags.BodyBag) then "Body bag" else kindOf(part)
+	local kind = kindOf(part)
+	local label = if part:HasTag(Config.Tags.BodyBag)
+		then "Body bag"
+		elseif kind == "Zombie" then "Body"
+		else kind
 	Util.prompt(
 		part,
 		label,
 		"Search",
 		Config.Loot.SearchHold,
-		Config.world(Config.InteractDistance)
+		Config.world(Config.Loot.MaxDistance),
+		true
 	)
 	Util.billboard(part, string.upper(label), Vector3.new(0, 2.2, 0))
 end
@@ -164,8 +177,61 @@ local function pushOpen(player: Player, box: Box, member: RaidService.Member)
 	Remotes.get(Config.Remotes.Loot):FireClient(player, "Open", snapshot(box, member))
 end
 
-local function nearBox(player: Player, part: BasePart): boolean
-	return Util.playerNear(player, part, Config.world(Config.InteractDistance + 4))
+local function interiorVolume(part: BasePart): BasePart?
+	local cur: Instance? = part
+	while cur do
+		if cur:IsA("Model") then
+			local vol = cur:FindFirstChild("InteriorVolume")
+			if vol and vol:IsA("BasePart") then
+				return vol
+			end
+		end
+		cur = cur.Parent
+	end
+	return nil
+end
+
+local function insideVolume(vol: BasePart, worldPos: Vector3): boolean
+	local localPos = vol.CFrame:PointToObjectSpace(worldPos)
+	local half = vol.Size / 2
+	return math.abs(localPos.X) <= half.X
+		and math.abs(localPos.Y) <= half.Y
+		and math.abs(localPos.Z) <= half.Z
+end
+
+local function hasLineOfSight(player: Player, part: BasePart): boolean
+	local character = player.Character
+	if not character then
+		return false
+	end
+	local head = character:FindFirstChild("Head") or Util.getRoot(player)
+	if not (head and head:IsA("BasePart")) then
+		return false
+	end
+	local delta = part.Position - head.Position
+	if delta.Magnitude < 0.5 then
+		return true
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { character }
+	local hit = Workspace:Raycast(head.Position, delta, params)
+	if not hit then
+		return true
+	end
+	return hit.Instance == part or hit.Instance:IsDescendantOf(part)
+end
+
+local function canAccess(player: Player, part: BasePart): boolean
+	if not Util.playerNear(player, part, Config.world(Config.Loot.MaxDistance + 1)) then
+		return false
+	end
+	local vol = interiorVolume(part)
+	local root = Util.getRoot(player)
+	if vol and root and insideVolume(vol, root.Position) then
+		return true
+	end
+	return hasLineOfSight(player, part)
 end
 
 local function markLooted(ownerUserId: number, instId: string, raidId: string)
@@ -341,7 +407,7 @@ local function take(player: Player, instId: any)
 		member.Carry = emptyCarry(member)
 	end
 	local part = openAt[player]
-	if not part or not nearBox(player, part) then
+	if not part or not canAccess(player, part) then
 		return
 	end
 	local box = boxes[part]
@@ -385,6 +451,9 @@ local function take(player: Player, instId: any)
 		markLooted(box.OwnerUserId, instId, box.RaidId)
 	end
 	RaidService.advanceQuest(player, "Loot")
+	if box.Kind == "Zombie" and #box.Items == 0 then
+		box.Part:SetAttribute("ZE_LootDone", true)
+	end
 	pushOpen(player, box, member)
 end
 
@@ -400,7 +469,7 @@ function LootService.start()
 			local pp = inst:FindFirstChildOfClass("ProximityPrompt")
 			if pp then
 				pp.Triggered:Connect(function(player: Player)
-					if not RaidService.isInRaid(player) or not nearBox(player, inst) then
+					if not RaidService.isInRaid(player) or not canAccess(player, inst) then
 						return
 					end
 					local member = RaidService.getMember(player)
@@ -414,9 +483,16 @@ function LootService.start()
 					rollBox(box)
 					openAt[player] = inst
 					RaidService.advanceQuest(player, "Loot")
+					if box.Kind == "Zombie" and #box.Items == 0 then
+						inst:SetAttribute("ZE_LootDone", true)
+					end
 					pushOpen(player, box, member)
 				end)
 			end
+		end
+	end, function(inst: Instance)
+		if inst:IsA("BasePart") then
+			boxes[inst] = nil
 		end
 	end)
 	Util.bindTag(Config.Tags.BodyBag, function(inst: Instance)
@@ -425,7 +501,7 @@ function LootService.start()
 			local pp = inst:FindFirstChildOfClass("ProximityPrompt")
 			if pp then
 				pp.Triggered:Connect(function(player: Player)
-					if not RaidService.isInRaid(player) or not nearBox(player, inst) then
+					if not RaidService.isInRaid(player) or not canAccess(player, inst) then
 						return
 					end
 					local member = RaidService.getMember(player)

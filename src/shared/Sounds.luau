@@ -25,6 +25,11 @@ Sounds.ImpactMetal = 9118168612
 Sounds.ImpactFlesh = 9114482141
 -- Creature Growls Lion: deep throaty gurgling groans (short takes).
 Sounds.Zombie = { 9113973119, 9113971531, 9113973128 } :: Bank
+-- Door Creak 1: open and close (2.3s). Fallback: Wood Door Creak Squeak 2 (2.0s).
+-- Verified 2026-12-02, ProSoundEffects, IsPublicDomain=true.
+Sounds.Door = 9114135682
+Sounds.DoorFallback = 9120839010
+Sounds.DoorBash = 9120805690 -- Wood Break Breaking Open Wood Door Cracks 1
 
 function Sounds.fireBank(defId: string): Bank
 	if defId == "SKS" then

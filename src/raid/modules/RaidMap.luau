@@ -5,6 +5,7 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local HouseInterior = require(ReplicatedStorage.Shared.HouseInterior)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
 local Util = require(ReplicatedStorage.Shared.Util)
 
@@ -114,7 +115,8 @@ local function house(
 	local m = Instance.new("Model")
 	m.Name = kind
 	m.Parent = parent
-	local wallT, h, doorW, doorH = 0.8, 8, 4, 5
+	local wallT, h, doorW, doorH =
+		HouseInterior.WallT, HouseInterior.Height, HouseInterior.DoorW, HouseInterior.DoorH
 	local cf = CFrame.new(origin.X + cx, 0, origin.Z + cz) * CFrame.Angles(0, yaw, 0)
 	local color = if kind == "Dacha" then C.Wood else C.Panel
 	local mat = if kind == "Dacha" then Enum.Material.WoodPlanks else Enum.Material.Concrete
@@ -196,38 +198,67 @@ local function house(
 		w.Transparency = 0.15
 		w.CanCollide = false
 	end
-	local crate = part(
+	-- Invisible volume used for "player is inside" checks after ScaleTo.
+	local bounds = HouseInterior.interior(sx, sz)
+	local vol = part(
 		m,
-		"Crate",
-		Vector3.new(2.2, 1.4, 1.6),
-		cf * CFrame.new(0, 1.1, -2),
-		Color3.fromRGB(80, 68, 50),
+		"InteriorVolume",
+		Vector3.new(bounds.X1 - bounds.X0, bounds.Y1 - bounds.Y0, bounds.Z1 - bounds.Z0),
+		cf * CFrame.new(0, (bounds.Y0 + bounds.Y1) / 2, 0),
+		Color3.fromRGB(0, 0, 0),
+		Enum.Material.SmoothPlastic
+	)
+	vol.Transparency = 1
+	vol.CanCollide = false
+	vol.CanQuery = false
+	vol.CanTouch = false
+
+	for _, spec in HouseInterior.containers({ Kind = kind, SX = sx, SZ = sz }) do
+		local crateColor = if spec.Name == "Safe"
+			then Color3.fromRGB(50, 52, 56)
+			elseif spec.Name == "Cabinet" then Color3.fromRGB(70, 64, 56)
+			else Color3.fromRGB(80, 68, 50)
+		local crateMat = if spec.Name == "Safe"
+			then Enum.Material.Metal
+			else Enum.Material.WoodPlanks
+		local inst = part(
+			m,
+			spec.Name,
+			Vector3.new(spec.SX, spec.SY, spec.SZ),
+			cf * CFrame.new(spec.LX, spec.LY, spec.LZ),
+			crateColor,
+			crateMat
+		)
+		inst:AddTag(Config.Tags.Loot)
+		inst:SetAttribute("LootKind", spec.Kind)
+	end
+
+	-- Hinged door in the +Z opening. Starts closed and blocks the doorway.
+	local doorModel = Instance.new("Model")
+	doorModel.Name = "Door"
+	doorModel.Parent = m
+	doorModel:AddTag(Config.Tags.Door)
+	local hinge = part(
+		doorModel,
+		"DoorHinge",
+		Vector3.new(0.2, doorH, 0.2),
+		cf * CFrame.new(-doorW / 2, doorH / 2, sz / 2 - wallT / 2),
+		color,
+		mat
+	)
+	hinge.Transparency = 1
+	hinge.CanCollide = false
+	hinge.CanQuery = false
+	local leaf = part(
+		doorModel,
+		"DoorLeaf",
+		Vector3.new(doorW, doorH, 0.28),
+		hinge.CFrame * CFrame.new(doorW / 2, 0, 0),
+		C.Wood,
 		Enum.Material.WoodPlanks
 	)
-	crate:AddTag(Config.Tags.Loot)
-	crate:SetAttribute("LootKind", "Crate")
-	local cabinet = part(
-		m,
-		"Cabinet",
-		Vector3.new(3.2, 3.2, 1.0),
-		cf * CFrame.new(-sx / 4, 2.2, -sz / 2 + 1.2),
-		Color3.fromRGB(70, 64, 56),
-		Enum.Material.Wood
-	)
-	cabinet:AddTag(Config.Tags.Loot)
-	cabinet:SetAttribute("LootKind", if kind == "Shop" then "WeaponBox" else "Cabinet")
-	if kind == "Panel" or kind == "Shop" then
-		local safe = part(
-			m,
-			"Safe",
-			Vector3.new(1.4, 1.6, 1.4),
-			cf * CFrame.new(sx / 4, 1.3, -sz / 2 + 1.4),
-			Color3.fromRGB(50, 52, 56),
-			Enum.Material.Metal
-		)
-		safe:AddTag(Config.Tags.Loot)
-		safe:SetAttribute("LootKind", "Safe")
-	end
+	leaf:SetAttribute("ZE_Open", false)
+	doorModel.PrimaryPart = leaf
 end
 
 local function dummy(parent: Instance, x: number, z: number, origin: Vector3)

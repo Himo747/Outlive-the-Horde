@@ -66,14 +66,15 @@ function Util.prompt(
 	object: string,
 	action: string,
 	hold: number,
-	distance: number
+	distance: number,
+	requireLos: boolean?
 ): ProximityPrompt
 	local pp = Instance.new("ProximityPrompt")
 	pp.ObjectText = object
 	pp.ActionText = action
 	pp.HoldDuration = hold
 	pp.MaxActivationDistance = distance
-	pp.RequiresLineOfSight = false
+	pp.RequiresLineOfSight = requireLos == true
 	pp.Parent = parent
 	return pp
 end

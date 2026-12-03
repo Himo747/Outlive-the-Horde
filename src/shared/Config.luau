@@ -40,6 +40,14 @@ local Config = {
 	},
 	Loot = {
 		SearchHold = 0.6,
+		MaxDistance = 6, -- authored studs; short enough that walls matter
+		CorpseSeconds = 90,
+	},
+	Door = {
+		SwingSeconds = 0.45,
+		BashDelay = 2.4,
+		PromptDistance = 8,
+		OpenAngle = 95,
 	},
 	Zombie = {
 		MaxActive = 16,
@@ -117,6 +125,7 @@ local Config = {
 		Dummy = "ZE_Dummy",
 		BodyBag = "ZE_BodyBag",
 		Zombie = "ZE_Zombie",
+		Door = "ZE_Door",
 	},
 	InteractDistance = 10, -- authored studs; use Config.world() at runtime
 }

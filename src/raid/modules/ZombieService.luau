@@ -12,6 +12,7 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
 local ZombieBrain = require(ReplicatedStorage.Shared.ZombieBrain)
 local ZombieLook = require(ReplicatedStorage.Shared.ZombieLook)
+local DoorService = require(script.Parent.DoorService)
 local RaidService = require(script.Parent.RaidService)
 
 local ZombieService = {}
@@ -37,6 +38,7 @@ type Zombie = {
 	DesiredMove: Vector3,
 	Joints: ZombieLook.Joints,
 	AnimT: number,
+	DiedAt: number,
 }
 
 local pack: { Zombie } = {}
@@ -118,19 +120,21 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 		DesiredMove = Vector3.zero,
 		Joints = joints,
 		AnimT = math.random() * 10,
+		DiedAt = 0,
 	}
 	m:SetAttribute("ZE_AI", "idle")
 	m:SetAttribute("ZE_Variant", variant.Name)
 	hum.Died:Connect(function()
 		zombie.Alive = false
+		zombie.DiedAt = os.clock()
 		hum:Move(Vector3.zero)
 		setState(zombie, "dead")
 		ZombieLook.ragdoll(m, joints)
-		task.delay(6, function()
-			if m.Parent then
-				m:Destroy()
-			end
-		end)
+		local search = m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso") or root
+		if search and search:IsA("BasePart") then
+			search:SetAttribute("LootKind", "Zombie")
+			search:AddTag(Config.Tags.Loot)
+		end
 	end)
 	return zombie
 end
@@ -254,6 +258,16 @@ local function tick(dt: number)
 	local attackR = Config.world(Config.Zombie.AttackRange)
 	for _, z in pack do
 		if not z.Alive or z.Humanoid.Health <= 0 then
+			if z.Model and z.Model.Parent and z.DiedAt > 0 then
+				local search = z.Model:FindFirstChild("UpperTorso")
+					or z.Model:FindFirstChild("Torso")
+					or z.Root
+				local done = search and search:GetAttribute("ZE_LootDone") == true
+				local life = if done then 8 else Config.Loot.CorpseSeconds
+				if now - z.DiedAt >= life then
+					z.Model:Destroy()
+				end
+			end
 			continue
 		end
 		local player, dist, targetRoot = nearestRaidPlayer(z.Root.Position)
@@ -277,6 +291,9 @@ local function tick(dt: number)
 		})
 		setState(z, action)
 		z.Sleeping = action == "sleep"
+		if action == "path" or z.StuckFor > 0.8 then
+			DoorService.bashNear(z.Root.Position, now)
+		end
 
 		if action == "sleep" then
 			z.DesiredMove = Vector3.zero
