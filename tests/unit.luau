@@ -1044,11 +1044,62 @@ do
 		RadiusMax = knobs.TrunkRadiusMax,
 	}) == 1.5)
 	check(
-		"foliage: trunk height is clamped",
-		FoliagePlan.trunkHeight(40, 20, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
-				== knobs.TrunkHeightMax
+		"foliage: trunk height uses the detected trunk and stays in range",
+		FoliagePlan.trunkHeight(40, 20, knobs.TrunkHeightMin, knobs.TrunkHeightMax) == 20
 			and FoliagePlan.trunkHeight(3, nil, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
 				== knobs.TrunkHeightMin
+	)
+	check("foliage: DebugColliders is off by default", knobs.DebugColliders == false)
+	check(
+		"foliage: anything taller than TreeMinHeight is a tree",
+		FoliagePlan.isTreeHeight(20, knobs.TreeMinHeight)
+			and FoliagePlan.isTreeHeight(knobs.TreeMinHeight, knobs.TreeMinHeight)
+			and not FoliagePlan.isTreeHeight(5, knobs.TreeMinHeight)
+	)
+	local diaY, lenY = FoliagePlan.partSpan(2, 40, 1.5)
+	local diaX, lenX = FoliagePlan.partSpan(40, 2, 1.5)
+	local diaZ, lenZ = FoliagePlan.partSpan(1.5, 2, 40)
+	check(
+		"foliage: partSpan treats the longest axis as length, not diameter",
+		math.abs(diaY - 2) < 1e-6
+			and math.abs(lenY - 40) < 1e-6
+			and math.abs(diaX - 2) < 1e-6
+			and math.abs(lenX - 40) < 1e-6
+			and math.abs(diaZ - 2) < 1e-6
+			and math.abs(lenZ - 40) < 1e-6
+	)
+	-- Tall, thin tree (8 x 60 x 8) with an offset crown: collider sits on the low trunk, not the crown.
+	local tallH = FoliagePlan.trunkHeight(60, nil, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
+	check(
+		"foliage: a tall bbox gets a ground-to-at-least-12-stud collider",
+		FoliagePlan.isTreeHeight(60, knobs.TreeMinHeight)
+			and tallH >= 12
+			and tallH >= knobs.TrunkHeightMin
+			and tallH <= knobs.TrunkHeightMax
+	)
+	local tallRadius = FoliagePlan.trunkRadius({
+		Scale = 1,
+		BBoxX = 8,
+		BBoxZ = 8,
+		RadiusScale = knobs.TrunkRadiusScale,
+		RadiusMin = knobs.TrunkRadiusMin,
+		RadiusMax = knobs.TrunkRadiusMax,
+	})
+	check(
+		"foliage: a tall thin bbox is not clamped to a tiny radius",
+		tallRadius >= knobs.TrunkRadiusMin and tallRadius <= knobs.TrunkRadiusMax
+	)
+	local cx, cz = FoliagePlan.lowestCentroid({
+		{ X = 10, Y = 40, Z = 0 }, -- crown, offset, high
+		{ X = 0, Y = 2, Z = 0 }, -- trunk at the base
+		{ X = 0.4, Y = 3, Z = -0.2 },
+	}, 0, 12)
+	check(
+		"foliage: lowest-parts centroid ignores the offset crown",
+		cx ~= nil
+			and cz ~= nil
+			and math.abs((cx :: number) - 0.2) < 0.05
+			and math.abs(cz :: number) < 0.15
 	)
 	check(
 		"foliage: empty budget yields nothing",

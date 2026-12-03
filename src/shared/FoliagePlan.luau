@@ -285,6 +285,56 @@ function FoliagePlan.trunkRadius(input: TrunkInput): number
 	return math.clamp(footprint * input.RadiusScale, input.RadiusMin, input.RadiusMax)
 end
 
+function FoliagePlan.isTreeHeight(worldHeight: number, threshold: number): boolean
+	return worldHeight >= threshold
+end
+
+-- A trunk's length is its longest axis; the diameter is the larger of the other two
+-- (so a MeshPart stored as (40, 2, 2) or (2, 2, 40) is not treated as 40 studs wide).
+function FoliagePlan.partSpan(sx: number, sy: number, sz: number): (number, number)
+	local a, b, c = sx, sy, sz
+	if a < b then
+		a, b = b, a
+	end
+	if a < c then
+		a, c = c, a
+	end
+	-- a is the longest (length); b, c are the cross-section
+	return math.max(b, c), a
+end
+
+export type Point = { X: number, Y: number, Z: number }
+
+-- XZ centroid of parts in the lowest band of the tree (not the bbox/crown centre).
+-- `band` is how far above `bottomY` still counts as the base. Returns nil if none.
+function FoliagePlan.lowestCentroid(
+	parts: { Point },
+	bottomY: number,
+	band: number
+): (number?, number?)
+	local sx, sz, n = 0, 0, 0
+	local best: Point? = nil
+	local bestY = math.huge
+	for _, p in parts do
+		if p.Y < bestY then
+			bestY = p.Y
+			best = p
+		end
+		if p.Y <= bottomY + band then
+			sx += p.X
+			sz += p.Z
+			n += 1
+		end
+	end
+	if n > 0 then
+		return sx / n, sz / n
+	end
+	if best then
+		return best.X, best.Z
+	end
+	return nil, nil
+end
+
 function FoliagePlan.trunkHeight(
 	treeHeight: number,
 	trunkHeight: number?,
@@ -295,9 +345,16 @@ function FoliagePlan.trunkHeight(
 	if type(trunkHeight) == "number" and trunkHeight == trunkHeight and trunkHeight > 0 then
 		h = trunkHeight
 	else
-		h = treeHeight * 0.3
+		h = math.max(minH, treeHeight * 0.35)
 	end
-	return math.clamp(h, minH, maxH)
+	-- Always at least minH (12 studs) so a walking player hits it, even on a tall thin tree.
+	if h < minH then
+		h = minH
+	end
+	if h > maxH then
+		h = maxH
+	end
+	return h
 end
 
 return table.freeze(FoliagePlan)

@@ -109,19 +109,24 @@ local function readOverride(model: Model): number?
 	return nil
 end
 
--- World-space diameter of a named trunk, or of a clearly-narrow base part.
-local function detectTrunk(model: Model, bboxSize: Vector3): (number?, number?, BasePart?)
+-- World-space diameter and length of a named trunk, or of a clearly-narrow base part.
+-- Returns the best trunk part (for XZ) plus every non-hull part (for the lowest-band centroid).
+local function detectTrunk(
+	model: Model,
+	bboxSize: Vector3
+): (number?, number?, BasePart?, { FoliagePlan.Point })
 	local named: { BasePart } = {}
-	local lowest: BasePart? = nil
-	local lowestY = math.huge
+	local points: { FoliagePlan.Point } = {}
+	local crown = math.min(bboxSize.X, bboxSize.Z)
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") and d.Name ~= "TrunkCollider" then
 			if FoliagePlan.isTrunkName(d.Name) then
 				table.insert(named, d)
 			end
-			if d.Position.Y < lowestY then
-				lowestY = d.Position.Y
-				lowest = d
+			-- Skip full-tree hulls / crown meshes so they don't pull the centroid off the trunk.
+			local span, _length = FoliagePlan.partSpan(d.Size.X, d.Size.Y, d.Size.Z)
+			if span <= crown * 0.5 or FoliagePlan.isTrunkName(d.Name) then
+				table.insert(points, { X = d.Position.X, Y = d.Position.Y, Z = d.Position.Z })
 			end
 		end
 	end
@@ -129,28 +134,27 @@ local function detectTrunk(model: Model, bboxSize: Vector3): (number?, number?, 
 		local diameter = math.huge
 		local height = 0
 		local part = named[1]
+		local lowestY = math.huge
 		for _, p in named do
-			diameter = math.min(diameter, p.Size.X, p.Size.Z)
-			height = math.max(height, p.Size.Y, p.Size.X) -- cylinders often store height on X
-			part = p
+			local dia, len = FoliagePlan.partSpan(p.Size.X, p.Size.Y, p.Size.Z)
+			diameter = math.min(diameter, dia)
+			height = math.max(height, len)
+			if p.Position.Y < lowestY then
+				lowestY = p.Position.Y
+				part = p
+			end
 		end
-		return diameter, height, part
+		return diameter, height, part, points
 	end
-	-- A low part that is clearly thinner than the crown (not a full-tree hitbox).
-	if lowest then
-		local w = math.min(lowest.Size.X, lowest.Size.Z)
-		if w <= math.min(bboxSize.X, bboxSize.Z) * 0.25 and w > 0.2 then
-			return w, math.max(lowest.Size.Y, 0), lowest
-		end
-	end
-	return nil, nil, nil
+	return nil, nil, nil, points
 end
 
--- Invisible anchored cylinder at the base. Walk/pathfinding/bullets hit this; leaves do not.
+-- Invisible anchored cylinder from the ground hit up the trunk. Walk/pathfinding/bullets
+-- hit this; leaves do not. XZ is the named trunk or the lowest-parts centroid, not the crown.
 local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
 	local cfg = Config.Foliage
-	local _bboxCf, bboxSize = model:GetBoundingBox()
-	local diameter, trunkH, trunkPart = detectTrunk(model, bboxSize)
+	local bboxCf, bboxSize = model:GetBoundingBox()
+	local diameter, trunkH, trunkPart, points = detectTrunk(model, bboxSize)
 	local radius = FoliagePlan.trunkRadius({
 		Override = readOverride(model),
 		Scale = scale,
@@ -161,12 +165,19 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
 		RadiusMin = cfg.TrunkRadiusMin,
 		RadiusMax = cfg.TrunkRadiusMax,
 	})
-	local height =
-		FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cfg.TrunkHeightMax)
+	local cap = math.max(cfg.TrunkHeightMax, cfg.TrunkHeightMin)
+	local height = FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cap)
+	local bottomY = bboxCf.Position.Y - bboxSize.Y / 2
+	local band = math.max(2, bboxSize.Y * 0.2)
 	local x, z = ground.X, ground.Z
 	if trunkPart then
 		x = trunkPart.Position.X
 		z = trunkPart.Position.Z
+	else
+		local cx, cz = FoliagePlan.lowestCentroid(points, bottomY, band)
+		if cx ~= nil and cz ~= nil then
+			x, z = cx, cz
+		end
 	end
 	local col = Instance.new("Part")
 	col.Name = "TrunkCollider"
@@ -177,11 +188,12 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
 	col.CanQuery = true
 	col.CanTouch = false
 	col.CastShadow = false
-	col.Transparency = 1
+	col.Transparency = if cfg.DebugColliders then 0.5 else 1
 	col.Material = Enum.Material.SmoothPlastic
 	col.Color = Color3.fromRGB(80, 70, 60)
 	-- A Roblox cylinder is aligned to the X axis: Size.X is length, Y/Z are diameter.
 	col.Size = Vector3.new(height, radius * 2, radius * 2)
+	-- Sit on the ground raycast hit, not the pivot or bbox centre (those float on tall trees).
 	col.CFrame = CFrame.new(x, ground.Y + height / 2, z) * CFrame.Angles(0, 0, math.pi / 2)
 	col.Parent = model
 end
@@ -245,7 +257,12 @@ local function placeKind(
 			local scale = scaleMin + rand() * (scaleMax - scaleMin)
 			local yaw = rand() * math.pi * 2
 			plant(clone, hit, yaw, scale)
-			if kind == "Tree" then
+			-- Folder name is a hint; anything taller than TreeMinHeight is a tree.
+			-- Tall pines dumped in Bushes (or a mixed pack folder) used to get no collider.
+			local _cf, size = clone:GetBoundingBox()
+			local asTree = kind == "Tree"
+				or FoliagePlan.isTreeHeight(size.Y, Config.Foliage.TreeMinHeight)
+			if asTree then
 				addTrunkCollider(clone, hit, scale)
 			end
 			placed += 1

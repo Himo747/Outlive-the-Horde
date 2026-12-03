@@ -105,9 +105,11 @@ local Config = {
 		TrunkRadiusScale = 0.08, -- of the model's min horizontal bbox, unless a trunk part is found
 		TrunkRadiusMin = 0.6,
 		TrunkRadiusMax = 2.5,
-		TrunkHeightMin = 4,
-		TrunkHeightMax = 10,
+		TrunkHeightMin = 12, -- collider always starts at the ground and is at least this tall
+		TrunkHeightMax = 32,
+		TreeMinHeight = 8, -- world-stud bbox height: taller than this is always a tree, even in Bushes
 		TrunkAttribute = "ZE_TrunkRadius", -- studs at the pack model's scale 1; multiplied by ScaleTo
+		DebugColliders = false, -- true: TrunkCollider Transparency 0.5 so you can see the barrier
 	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {
