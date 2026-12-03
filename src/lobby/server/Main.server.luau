@@ -9,6 +9,7 @@ local MapBuilder = require(script.Parent.MapBuilder)
 local PartyService = require(script.Parent.PartyService)
 local ProfileService = require(script.Parent.ProfileService)
 local QueueService = require(script.Parent.QueueService)
+local FoliageService = require(script.Parent.RaidModules.FoliageService)
 
 for _, name in Config.Remotes :: { [string]: string } do
 	Remotes.get(name)
@@ -16,6 +17,8 @@ end
 
 AvatarScale.start()
 MapBuilder.build(workspace)
+-- Barrier any pack trees already in Workspace; do not scatter new lobby trees.
+FoliageService.placeLobby(workspace)
 ProfileService.start()
 LobbyService.start()
 PartyService.start()

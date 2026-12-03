@@ -1,17 +1,21 @@
 --!strict
--- Clones a user-supplied foliage pack into forest/park zones. Looks in
--- ReplicatedStorage.Assets.Foliage and ServerStorage.Assets.Foliage (Trees / Bushes).
--- If the pack is missing or empty, places nothing and prints one hint.
+-- Clones a user-supplied foliage pack into forest/park zones, and also installs
+-- trunk barriers on tall foliage already sitting in Workspace (hand-placed packs).
+-- Looks in ReplicatedStorage.Assets.Foliage and ServerStorage.Assets.Foliage.
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local FoliagePlan = require(ReplicatedStorage.Shared.FoliagePlan)
+local Util = require(ReplicatedStorage.Shared.Util)
 
 local FoliageService = {}
 
+local COLLIDER_NAME = "TrunkCollider"
 local hinted = false
+local processed: { [Model]: boolean } = {}
 
 local function hintOnce()
 	if hinted then
@@ -23,44 +27,94 @@ local function hintOnce()
 	)
 end
 
-local function collectFrom(root: Instance?, trees: { Model }, bushes: { Model })
-	if not root then
+local function hasOwnParts(model: Model): boolean
+	for _, ch in model:GetChildren() do
+		if ch:IsA("BasePart") then
+			return true
+		end
+	end
+	return false
+end
+
+-- A pack is often Folder > PackModel > Tree1, Tree2. If the container has no parts
+-- of its own, use the child trees. If a tree has its own trunk part plus a Branches
+-- sub-model, keep the parent as one unit.
+local function unitsOf(model: Model): { Model }
+	local childModels: { Model } = {}
+	for _, ch in model:GetChildren() do
+		if ch:IsA("Model") then
+			table.insert(childModels, ch)
+		end
+	end
+	if #childModels == 0 then
+		return { model }
+	end
+	if hasOwnParts(model) then
+		return { model }
+	end
+	local out: { Model } = {}
+	for _, ch in childModels do
+		for _, u in unitsOf(ch) do
+			table.insert(out, u)
+		end
+	end
+	if #out == 0 then
+		return { model }
+	end
+	return out
+end
+
+local function collectUnits(root: Instance, list: { Model })
+	if root:IsA("Model") then
+		for _, u in unitsOf(root) do
+			table.insert(list, u)
+		end
 		return
 	end
-	local function take(folder: Instance, list: { Model })
-		for _, ch in folder:GetDescendants() do
-			if ch:IsA("Model") then
-				-- Only take the outermost model (skip nested sub-models of a tree).
-				local parent = ch.Parent
-				if parent == folder or (parent and parent:IsA("Folder")) then
-					table.insert(list, ch)
-				end
-			end
-		end
-	end
-	local gotNamed = false
 	for _, ch in root:GetChildren() do
-		local name = string.lower(ch.Name)
-		if name == "trees" or name == "tree" then
-			take(ch, trees)
-			gotNamed = true
-		elseif name == "bushes" or name == "bush" or name == "shrubs" or name == "shrub" then
-			take(ch, bushes)
-			gotNamed = true
-		end
-	end
-	if not gotNamed then
-		for _, ch in root:GetChildren() do
-			if ch:IsA("Model") then
-				table.insert(trees, ch)
-			elseif ch:IsA("Folder") then
-				take(ch, trees)
+		if ch:IsA("Model") then
+			for _, u in unitsOf(ch) do
+				table.insert(list, u)
 			end
+		elseif ch:IsA("Folder") then
+			collectUnits(ch, list)
 		end
 	end
 end
 
-local function templates(): ({ Model }, { Model })
+local function collectFrom(root: Instance?, trees: { Model }, bushes: { Model })
+	if not root then
+		return
+	end
+	local treeFolders: { Instance } = {}
+	local bushFolders: { Instance } = {}
+	local function findNamed(inst: Instance)
+		local n = string.lower(inst.Name)
+		if inst ~= root and (inst:IsA("Folder") or inst:IsA("Model")) then
+			if n == "trees" or n == "tree" then
+				table.insert(treeFolders, inst)
+			elseif n == "bushes" or n == "bush" or n == "shrubs" or n == "shrub" then
+				table.insert(bushFolders, inst)
+			end
+		end
+		for _, ch in inst:GetChildren() do
+			findNamed(ch)
+		end
+	end
+	findNamed(root)
+	if #treeFolders > 0 or #bushFolders > 0 then
+		for _, folder in treeFolders do
+			collectUnits(folder, trees)
+		end
+		for _, folder in bushFolders do
+			collectUnits(folder, bushes)
+		end
+		return
+	end
+	collectUnits(root, trees)
+end
+
+local function templates(): ({ Model }, { Model }, { [string]: boolean })
 	local trees: { Model } = {}
 	local bushes: { Model } = {}
 	local rs = ReplicatedStorage:FindFirstChild("Assets")
@@ -73,24 +127,28 @@ local function templates(): ({ Model }, { Model })
 		then ss:FindFirstChild("Foliage")
 		else ServerStorage:FindFirstChild("Foliage")
 	collectFrom(ssFoliage, trees, bushes)
-	return trees, bushes
+	local names: { [string]: boolean } = {}
+	for _, m in trees do
+		names[m.Name] = true
+	end
+	for _, m in bushes do
+		names[m.Name] = true
+	end
+	return trees, bushes, names
 end
 
 local function pick(list: { Model }, rand: () -> number): Model
 	return list[math.clamp(math.ceil(rand() * #list), 1, #list)]
 end
 
-local function stripAndAnchor(model: Model)
+local function stripVisualCollision(model: Model)
 	for _, d in model:GetDescendants() do
 		if d:IsA("LuaSourceContainer") then
 			d:Destroy()
-		elseif d:IsA("BasePart") then
-			-- Pack meshes often use Box/Hull collision on the crown, and some packs
-			-- ship a huge invisible bounding part. CollisionFidelity can't be changed
-			-- at runtime (TriangleMeshPart is plugin-security / not scriptable live),
-			-- so every visual part is made non-collidable. Trees get a cylinder later.
+		elseif d:IsA("BasePart") and d.Name ~= COLLIDER_NAME then
+			-- Pack meshes often use Box/Hull collision on the crown. CollisionFidelity
+			-- can't be changed at runtime, so visual parts are non-collidable.
 			d.Anchored = true
-			d.Massless = true
 			d.CanCollide = false
 			d.CanQuery = false
 			d.CanTouch = false
@@ -109,8 +167,6 @@ local function readOverride(model: Model): number?
 	return nil
 end
 
--- World-space diameter and length of a named trunk, or of a clearly-narrow base part.
--- Returns the best trunk part (for XZ) plus every non-hull part (for the lowest-band centroid).
 local function detectTrunk(
 	model: Model,
 	bboxSize: Vector3
@@ -119,11 +175,10 @@ local function detectTrunk(
 	local points: { FoliagePlan.Point } = {}
 	local crown = math.min(bboxSize.X, bboxSize.Z)
 	for _, d in model:GetDescendants() do
-		if d:IsA("BasePart") and d.Name ~= "TrunkCollider" then
+		if d:IsA("BasePart") and d.Name ~= COLLIDER_NAME then
 			if FoliagePlan.isTrunkName(d.Name) then
 				table.insert(named, d)
 			end
-			-- Skip full-tree hulls / crown meshes so they don't pull the centroid off the trunk.
 			local span, _length = FoliagePlan.partSpan(d.Size.X, d.Size.Y, d.Size.Z)
 			if span <= crown * 0.5 or FoliagePlan.isTrunkName(d.Name) then
 				table.insert(points, { X = d.Position.X, Y = d.Position.Y, Z = d.Position.Z })
@@ -149,9 +204,9 @@ local function detectTrunk(
 	return nil, nil, nil, points
 end
 
--- Invisible anchored cylinder from the ground hit up the trunk. Walk/pathfinding/bullets
--- hit this; leaves do not. XZ is the named trunk or the lowest-parts centroid, not the crown.
-local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
+-- Anchored Block in the Default collision group, sitting on the ground hit.
+-- A Block avoids Cylinder axis mistakes and is reliable against players.
+local function addTrunkCollider(model: Model, ground: Vector3, scale: number): boolean
 	local cfg = Config.Foliage
 	local bboxCf, bboxSize = model:GetBoundingBox()
 	local diameter, trunkH, trunkPart, points = detectTrunk(model, bboxSize)
@@ -180,10 +235,12 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
 		end
 	end
 	local col = Instance.new("Part")
-	col.Name = "TrunkCollider"
-	col.Shape = Enum.PartType.Cylinder
+	col.Name = COLLIDER_NAME
+	col.Shape = Enum.PartType.Block
+	col.Size = Vector3.new(radius * 2, height, radius * 2)
+	col.CFrame = CFrame.new(x, ground.Y + height / 2, z)
 	col.Anchored = true
-	col.Massless = true
+	col.Massless = false
 	col.CanCollide = true
 	col.CanQuery = true
 	col.CanTouch = false
@@ -191,14 +248,35 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
 	col.Transparency = if cfg.DebugColliders then 0.5 else 1
 	col.Material = Enum.Material.SmoothPlastic
 	col.Color = Color3.fromRGB(80, 70, 60)
-	-- A Roblox cylinder is aligned to the X axis: Size.X is length, Y/Z are diameter.
-	col.Size = Vector3.new(height, radius * 2, radius * 2)
-	-- Sit on the ground raycast hit, not the pivot or bbox centre (those float on tall trees).
-	col.CFrame = CFrame.new(x, ground.Y + height / 2, z) * CFrame.Angles(0, 0, math.pi / 2)
+	col:SetAttribute("ZE_TrunkCollider", true)
+	local groupOk = pcall(function()
+		col.CollisionGroup = "Default"
+	end)
 	col.Parent = model
+	-- Re-assert after parenting (some packs have scripts/constraints that tinker with children).
+	col.Anchored = true
+	col.CanCollide = true
+	col.CanQuery = true
+	if groupOk then
+		pcall(function()
+			col.CollisionGroup = "Default"
+		end)
+	end
+	if col.Parent ~= model or not col.CanCollide or not col.Anchored then
+		warn(
+			("[ZE] Foliage: collider failed on %s (parented=%s canCollide=%s anchored=%s)"):format(
+				model:GetFullName(),
+				tostring(col.Parent == model),
+				tostring(col.CanCollide),
+				tostring(col.Anchored)
+			)
+		)
+		return false
+	end
+	processed[model] = true
+	return true
 end
 
--- Plant so the bounding-box bottom sits on the hit point, regardless of Pivot/PrimaryPart.
 local function plant(model: Model, hit: Vector3, yaw: number, scale: number)
 	local s = math.clamp(scale, 0.2, 4)
 	if math.abs(s - 1) > 0.01 then
@@ -222,7 +300,6 @@ local function groundAt(x: number, z: number, ignore: { Instance }): Vector3?
 	if not hit then
 		return nil
 	end
-	-- Skip walls, windows, and nearly vertical surfaces.
 	if hit.Normal.Y < 0.7 then
 		return nil
 	end
@@ -231,6 +308,19 @@ local function groundAt(x: number, z: number, ignore: { Instance }): Vector3?
 		return nil
 	end
 	return hit.Position
+end
+
+local function alreadyHasCollider(model: Model): boolean
+	if processed[model] then
+		return true
+	end
+	if model:FindFirstChild(COLLIDER_NAME) then
+		return true
+	end
+	if model:GetAttribute("ZE_TrunkCollider") == true then
+		return true
+	end
+	return false
 end
 
 local function placeKind(
@@ -243,8 +333,8 @@ local function placeKind(
 	scaleMin: number,
 	scaleMax: number,
 	ignore: { Instance }
-): number
-	local placed = 0
+): (number, number)
+	local placed, colliders = 0, 0
 	for i, p in points do
 		local worldX = origin.X + Config.world(p.X)
 		local worldZ = origin.Z + Config.world(p.Z)
@@ -252,23 +342,218 @@ local function placeKind(
 		if hit then
 			local clone = pick(models, rand):Clone()
 			clone.Name = kind .. i
-			stripAndAnchor(clone)
+			stripVisualCollision(clone)
 			clone.Parent = parent
 			local scale = scaleMin + rand() * (scaleMax - scaleMin)
 			local yaw = rand() * math.pi * 2
 			plant(clone, hit, yaw, scale)
-			-- Folder name is a hint; anything taller than TreeMinHeight is a tree.
-			-- Tall pines dumped in Bushes (or a mixed pack folder) used to get no collider.
 			local _cf, size = clone:GetBoundingBox()
 			local asTree = kind == "Tree"
 				or FoliagePlan.isTreeHeight(size.Y, Config.Foliage.TreeMinHeight)
 			if asTree then
-				addTrunkCollider(clone, hit, scale)
+				local ok, added = pcall(addTrunkCollider, clone, hit, scale)
+				if ok and added then
+					colliders += 1
+				elseif not ok then
+					warn("[ZE] Foliage: collider failed on", clone:GetFullName(), added)
+				end
 			end
 			placed += 1
 		end
 	end
-	return placed
+	return placed, colliders
+end
+
+local function hasZeTag(inst: Instance): boolean
+	for _, raw in Config.Tags do
+		local tag = raw :: string
+		if inst:HasTag(tag) then
+			return true
+		end
+	end
+	for _, d in inst:GetDescendants() do
+		for _, raw in Config.Tags do
+			local tag = raw :: string
+			if d:HasTag(tag) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function ancestorProtected(inst: Instance): boolean
+	local cur: Instance? = inst
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") and cur:FindFirstChildOfClass("Humanoid") then
+			return true
+		end
+		-- Greybox containers we must not touch. Do not treat the Raid/Lobby
+		-- root models as protected — pack trees may be parented under them.
+		local n = string.lower(cur.Name)
+		if n == "houses" or n == "blocks" or n == "extracts" or n == "spawns" then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function inFoliageFolder(inst: Instance): boolean
+	local cur: Instance? = inst
+	while cur and cur ~= Workspace do
+		if FoliagePlan.isFoliageFolderName(cur.Name) then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function isCharacter(model: Model): boolean
+	if model:FindFirstChildOfClass("Humanoid") then
+		return true
+	end
+	if Players:GetPlayerFromCharacter(model) then
+		return true
+	end
+	return false
+end
+
+local function isProtectedModel(model: Model): boolean
+	if FoliagePlan.isProtectedName(model.Name) then
+		return true
+	end
+	if isCharacter(model) then
+		return true
+	end
+	if hasZeTag(model) then
+		return true
+	end
+	if ancestorProtected(model) then
+		return true
+	end
+	return false
+end
+
+local function hasMeshPart(model: Model): boolean
+	for _, d in model:GetDescendants() do
+		if d:IsA("MeshPart") or d:IsA("UnionOperation") then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasCollidablePart(model: Model): boolean
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") and d.CanCollide and d.Name ~= COLLIDER_NAME then
+			return true
+		end
+	end
+	return false
+end
+
+local function shouldProcessWorkspace(model: Model, packNames: { [string]: boolean }): boolean
+	if alreadyHasCollider(model) or isProtectedModel(model) then
+		return false
+	end
+	if processed[model] then
+		return false
+	end
+	-- Our own clones live in a Foliage folder we created; skip if already processed,
+	-- but unprocessed pack trees in a Workspace Foliage/Trees folder should be kept.
+	if inFoliageFolder(model) or FoliagePlan.isFoliageName(model.Name) or packNames[model.Name] then
+		return true
+	end
+	if not hasMeshPart(model) then
+		return false
+	end
+	local ok, _cf, size = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if not ok or typeof(size) ~= "Vector3" then
+		return false
+	end
+	local minH = Config.Foliage.TreeMinHeight
+	if FoliagePlan.looksLikeTree(size.X, size.Y, size.Z, minH) and hasCollidablePart(model) then
+		return true
+	end
+	-- Walk-through decoration: tall foliage-named already handled; tall mesh with no
+	-- collision still counts if it looks like a tree.
+	if
+		FoliagePlan.looksLikeTree(size.X, size.Y, size.Z, minH)
+		and FoliagePlan.isFoliageName(model.Name)
+	then
+		return true
+	end
+	return false
+end
+
+function FoliageService.processWorkspace(packNames: { [string]: boolean }?): number
+	local names = packNames or {}
+	local count = 0
+	local seen: { [Model]: boolean } = {}
+	local function consider(model: Model)
+		if seen[model] then
+			return
+		end
+		seen[model] = true
+		-- Flatten nested pack models sitting in the world.
+		local units = unitsOf(model)
+		if #units == 1 and units[1] == model then
+			if not shouldProcessWorkspace(model, names) then
+				return
+			end
+			local bboxCf, bboxSize = model:GetBoundingBox()
+			local gx, gz = bboxCf.Position.X, bboxCf.Position.Z
+			local hit = groundAt(gx, gz, { model })
+			local ground = hit or Vector3.new(gx, bboxCf.Position.Y - bboxSize.Y / 2, gz)
+			stripVisualCollision(model)
+			local ok, added = pcall(addTrunkCollider, model, ground, 1)
+			if ok and added then
+				count += 1
+			elseif not ok then
+				warn("[ZE] Foliage: collider failed on", model:GetFullName(), added)
+			end
+			return
+		end
+		for _, u in units do
+			consider(u)
+		end
+	end
+	for _, inst in Workspace:GetDescendants() do
+		if inst:IsA("Model") then
+			consider(inst)
+		end
+	end
+	return count
+end
+
+local function addVerifier(parent: Instance, origin: Vector3)
+	local x = origin.X + Config.world(18)
+	local z = origin.Z + Config.world(-18)
+	local hit = groundAt(x, z, { parent })
+	local y = if hit then hit.Y else origin.Y
+	local col = Instance.new("Part")
+	col.Name = "ColliderTest"
+	col.Shape = Enum.PartType.Block
+	col.Size = Vector3.new(2, 12, 2)
+	col.CFrame = CFrame.new(x, y + 6, z)
+	col.Anchored = true
+	col.CanCollide = true
+	col.CanQuery = true
+	col.CanTouch = false
+	col.CastShadow = false
+	col.Transparency = 0.25
+	col.Color = Color3.fromRGB(220, 120, 40)
+	col.Material = Enum.Material.SmoothPlastic
+	pcall(function()
+		col.CollisionGroup = "Default"
+	end)
+	col:SetAttribute("ZE_TrunkCollider", true)
+	col.Parent = parent
+	Util.billboard(col, "COLLIDER TEST  ·  walk into this", Vector3.new(0, 8, 0))
 end
 
 local function run(
@@ -278,65 +563,78 @@ local function run(
 	zones: { FoliagePlan.Rect },
 	blockers: FoliagePlan.Blockers,
 	treeBudget: number,
-	bushBudget: number
+	bushBudget: number,
+	withVerifier: boolean
 )
-	local trees, bushes = templates()
+	local trees, bushes, packNames = templates()
+	local nTrees, nBushes, nColliders = 0, 0, 0
 	if #trees == 0 and #bushes == 0 then
 		hintOnce()
-		return
+	else
+		local folder = Instance.new("Folder")
+		folder.Name = "Foliage"
+		folder.Parent = parent
+		local ignore: { Instance } = { folder }
+		local rand = FoliagePlan.rng(FoliagePlan.hash(seed))
+		local cfg = Config.Foliage
+		if #trees > 0 then
+			local pts = FoliagePlan.sample(zones, blockers, cfg.TreeSpacing, treeBudget, rand)
+			local placed, cols = placeKind(
+				folder,
+				"Tree",
+				pts,
+				trees,
+				origin,
+				rand,
+				cfg.TreeScaleMin,
+				cfg.TreeScaleMax,
+				ignore
+			)
+			nTrees = placed
+			nColliders += cols
+		end
+		if #bushes > 0 then
+			local pts = FoliagePlan.sample(zones, blockers, cfg.BushSpacing, bushBudget, rand)
+			local placed, cols = placeKind(
+				folder,
+				"Bush",
+				pts,
+				bushes,
+				origin,
+				rand,
+				cfg.BushScaleMin,
+				cfg.BushScaleMax,
+				ignore
+			)
+			nBushes = placed
+			nColliders += cols
+		end
 	end
-	local folder = Instance.new("Folder")
-	folder.Name = "Foliage"
-	folder.Parent = parent
-	local ignore: { Instance } = { folder }
-	local rand = FoliagePlan.rng(FoliagePlan.hash(seed))
-	local cfg = Config.Foliage
-	local nTrees, nBushes = 0, 0
-	if #trees > 0 then
-		local pts = FoliagePlan.sample(zones, blockers, cfg.TreeSpacing, treeBudget, rand)
-		nTrees = placeKind(
-			folder,
-			"Tree",
-			pts,
-			trees,
-			origin,
-			rand,
-			cfg.TreeScaleMin,
-			cfg.TreeScaleMax,
-			ignore
+	if withVerifier then
+		addVerifier(parent, origin)
+	end
+	local nWorkspace = FoliageService.processWorkspace(packNames)
+	nColliders += nWorkspace
+	print(
+		("[ZE] Foliage: placed %d trees, %d colliders, %d bushes; workspace trees processed %d"):format(
+			nTrees,
+			nColliders,
+			nBushes,
+			nWorkspace
 		)
-	end
-	if #bushes > 0 then
-		local pts = FoliagePlan.sample(zones, blockers, cfg.BushSpacing, bushBudget, rand)
-		nBushes = placeKind(
-			folder,
-			"Bush",
-			pts,
-			bushes,
-			origin,
-			rand,
-			cfg.BushScaleMin,
-			cfg.BushScaleMax,
-			ignore
-		)
-	end
-	print(("[ZE] foliage: placed %d tree(s), %d bush(es)"):format(nTrees, nBushes))
+	)
 end
 
 function FoliageService.placeLobby(parent: Instance)
-	if not Config.Foliage.PlaceInLobby then
-		return
-	end
-	local cfg = Config.Foliage
-	run(
-		parent,
-		Vector3.zero,
-		"lobby",
-		FoliagePlan.LobbyZones,
-		FoliagePlan.lobbyBlockers(cfg.ExcludeBuilding, cfg.ExcludeLobbyPad),
-		cfg.LobbyMaxTrees,
-		cfg.LobbyMaxBushes
+	-- Never scatter new trees in the lobby; still barrier any pack trees already there.
+	local nWorkspace = FoliageService.processWorkspace()
+	print(
+		("[ZE] Foliage: placed 0 trees, %d colliders, 0 bushes; workspace trees processed %d"):format(
+			nWorkspace,
+			nWorkspace
+		)
 	)
+	local _ = parent
 end
 
 function FoliageService.placeRaid(parent: Instance, origin: Vector3, raidId: string)
@@ -353,7 +651,8 @@ function FoliageService.placeRaid(parent: Instance, origin: Vector3, raidId: str
 			cfg.ExcludeSpawn
 		),
 		cfg.MaxTrees,
-		cfg.MaxBushes
+		cfg.MaxBushes,
+		true
 	)
 end
 

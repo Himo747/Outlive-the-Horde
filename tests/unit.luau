@@ -1101,6 +1101,22 @@ do
 			and math.abs((cx :: number) - 0.2) < 0.05
 			and math.abs(cz :: number) < 0.15
 	)
+	check("foliage: TallPine01 is a foliage name", FoliagePlan.isFoliageName("TallPine01"))
+	check("foliage: oak_tree is a foliage name", FoliagePlan.isFoliageName("oak_tree"))
+	check("foliage: StreetLamp is not a tree", not FoliagePlan.isFoliageName("StreetLamp"))
+	check(
+		"foliage: Dacha / ZE_ names are protected",
+		FoliagePlan.isProtectedName("Dacha") and FoliagePlan.isProtectedName("ZE_Dummy")
+	)
+	check(
+		"foliage: Trees is a foliage folder",
+		FoliagePlan.isFoliageFolderName("Trees") and FoliagePlan.isFoliageFolderName("Tree Pack")
+	)
+	check(
+		"foliage: a tall thin bbox looks like a tree, a wide building does not",
+		FoliagePlan.looksLikeTree(8, 60, 8, knobs.TreeMinHeight)
+			and not FoliagePlan.looksLikeTree(40, 16, 30, knobs.TreeMinHeight)
+	)
 	check(
 		"foliage: empty budget yields nothing",
 		#FoliagePlan.sample(

@@ -357,4 +357,109 @@ function FoliagePlan.trunkHeight(
 	return h
 end
 
+-- Whole-word-ish match so "Street" is not a tree.
+local FOLIAGE_WORDS = {
+	"tree",
+	"trees",
+	"pine",
+	"pines",
+	"oak",
+	"oaks",
+	"birch",
+	"fir",
+	"spruce",
+	"poplar",
+	"cedar",
+	"maple",
+	"willow",
+	"bush",
+	"bushes",
+	"shrub",
+	"shrubs",
+	"foliage",
+	"forest",
+	"palm",
+	"cypress",
+	"larch",
+	"beech",
+	"sequoia",
+	"redwood",
+	"juniper",
+	"elm",
+}
+
+function FoliagePlan.isFoliageName(name: string): boolean
+	-- Split camelCase / digits / underscores so "TallPine01" becomes "tall pine 01"
+	-- and "StreetLamp" becomes "street lamp" (does not contain the word "tree").
+	local spaced = string.lower(
+		(
+			string.gsub(
+				string.gsub(string.gsub(name, "(%l)(%u)", "%1 %2"), "(%d+)", " %1 "),
+				"[_%-%./]+",
+				" "
+			)
+		)
+	)
+	for _, word in FOLIAGE_WORDS do
+		if string.find(spaced, "%f[%a]" .. word .. "%f[%A]") then
+			return true
+		end
+	end
+	return false
+end
+
+local PROTECTED_NAMES = {
+	lobby = true,
+	raid = true,
+	houses = true,
+	blocks = true,
+	extracts = true,
+	spawns = true,
+	dacha = true,
+	panel = true,
+	shop = true,
+	kiosk = true,
+	vendor = true,
+	quartermaster = true,
+	camera = true,
+	terrain = true,
+	northblock = true,
+	southblock = true,
+	westblock = true,
+	eastblock = true,
+}
+
+function FoliagePlan.isProtectedName(name: string): boolean
+	if string.sub(name, 1, 3) == "ZE_" or string.sub(name, 1, 3) == "ze_" then
+		return true
+	end
+	return PROTECTED_NAMES[string.lower(name)] == true
+end
+
+function FoliagePlan.isFoliageFolderName(name: string): boolean
+	local n = string.lower(name)
+	return n == "foliage"
+		or n == "trees"
+		or n == "tree"
+		or n == "bushes"
+		or n == "bush"
+		or n == "shrubs"
+		or n == "shrub"
+		or n == "forest"
+		or n == "treepack"
+		or n == "tree pack"
+		or n == "treemodels"
+end
+
+-- Tall and not much wider than tall (buildings are usually wider). Used only as a fallback.
+function FoliagePlan.looksLikeTree(
+	sizeX: number,
+	sizeY: number,
+	sizeZ: number,
+	minHeight: number
+): boolean
+	local width = math.max(sizeX, sizeZ)
+	return sizeY >= minHeight and sizeY >= width * 0.8
+end
+
 return table.freeze(FoliagePlan)
