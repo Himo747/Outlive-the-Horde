@@ -997,6 +997,59 @@ do
 		end
 	end
 	check("foliage: lobby sample stays off pads and buildings", lobbyOk)
+	check("foliage: lobby placement is off", Config.Foliage.PlaceInLobby == false)
+	check(
+		"foliage: Trunk / Log / Stem count as a trunk",
+		FoliagePlan.isTrunkName("UpperTrunk")
+			and FoliagePlan.isTrunkName("log_01")
+			and FoliagePlan.isTrunkName("Stem")
+	)
+	check(
+		"foliage: leaves are not a trunk",
+		not FoliagePlan.isTrunkName("Leaves") and not FoliagePlan.isTrunkName("Crown")
+	)
+	local knobs = Config.Foliage
+	check("foliage: auto radius uses min bbox * scale, clamped max", FoliagePlan.trunkRadius({
+		Scale = 1,
+		BBoxX = 40,
+		BBoxZ = 38,
+		RadiusScale = knobs.TrunkRadiusScale,
+		RadiusMin = knobs.TrunkRadiusMin,
+		RadiusMax = knobs.TrunkRadiusMax,
+	}) == knobs.TrunkRadiusMax)
+	check("foliage: auto radius is clamped up on a skinny bbox", FoliagePlan.trunkRadius({
+		Scale = 1,
+		BBoxX = 4,
+		BBoxZ = 4,
+		RadiusScale = knobs.TrunkRadiusScale,
+		RadiusMin = knobs.TrunkRadiusMin,
+		RadiusMax = knobs.TrunkRadiusMax,
+	}) == knobs.TrunkRadiusMin)
+	check("foliage: a detected trunk uses half its diameter", FoliagePlan.trunkRadius({
+		Scale = 1,
+		BBoxX = 40,
+		BBoxZ = 40,
+		TrunkDiameter = 2,
+		RadiusScale = knobs.TrunkRadiusScale,
+		RadiusMin = knobs.TrunkRadiusMin,
+		RadiusMax = knobs.TrunkRadiusMax,
+	}) == 1)
+	check("foliage: ZE_TrunkRadius tracks ScaleTo", FoliagePlan.trunkRadius({
+		Override = 1.2,
+		Scale = 1.25,
+		BBoxX = 40,
+		BBoxZ = 40,
+		RadiusScale = knobs.TrunkRadiusScale,
+		RadiusMin = knobs.TrunkRadiusMin,
+		RadiusMax = knobs.TrunkRadiusMax,
+	}) == 1.5)
+	check(
+		"foliage: trunk height is clamped",
+		FoliagePlan.trunkHeight(40, 20, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
+				== knobs.TrunkHeightMax
+			and FoliagePlan.trunkHeight(3, nil, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
+				== knobs.TrunkHeightMin
+	)
 	check(
 		"foliage: empty budget yields nothing",
 		#FoliagePlan.sample(

@@ -247,4 +247,57 @@ function FoliagePlan.sample(
 	return out
 end
 
+-- Names used to pick a real trunk out of a pack model (case-insensitive).
+function FoliagePlan.isTrunkName(name: string): boolean
+	local n = string.lower(name)
+	return string.find(n, "trunk", 1, true) ~= nil
+		or string.find(n, "log", 1, true) ~= nil
+		or string.find(n, "stem", 1, true) ~= nil
+		or string.find(n, "bole", 1, true) ~= nil
+end
+
+export type TrunkInput = {
+	Override: number?, -- ZE_TrunkRadius in the pack model's own units (scale 1)
+	Scale: number,
+	BBoxX: number, -- world-size bounding box after ScaleTo
+	BBoxZ: number,
+	TrunkDiameter: number?, -- world horizontal size of a detected trunk part, if any
+	RadiusScale: number,
+	RadiusMin: number,
+	RadiusMax: number,
+}
+
+-- Radius of the invisible trunk collider. An attribute override tracks ScaleTo;
+-- otherwise a named/detected trunk's half-width, else min(bbox) * scale, clamped.
+function FoliagePlan.trunkRadius(input: TrunkInput): number
+	local override = input.Override
+	if type(override) == "number" and override == override and override > 0 then
+		return math.clamp(override * input.Scale, 0.2, 8)
+	end
+	local diameter = input.TrunkDiameter
+	if type(diameter) == "number" and diameter == diameter and diameter > 0 then
+		return math.clamp(diameter / 2, input.RadiusMin, input.RadiusMax)
+	end
+	local footprint = math.min(input.BBoxX, input.BBoxZ)
+	if footprint < 0 then
+		footprint = 0
+	end
+	return math.clamp(footprint * input.RadiusScale, input.RadiusMin, input.RadiusMax)
+end
+
+function FoliagePlan.trunkHeight(
+	treeHeight: number,
+	trunkHeight: number?,
+	minH: number,
+	maxH: number
+): number
+	local h: number
+	if type(trunkHeight) == "number" and trunkHeight == trunkHeight and trunkHeight > 0 then
+		h = trunkHeight
+	else
+		h = treeHeight * 0.3
+	end
+	return math.clamp(h, minH, maxH)
+end
+
 return table.freeze(FoliagePlan)

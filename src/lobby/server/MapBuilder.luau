@@ -295,10 +295,6 @@ function MapBuilder.build(parent: Instance)
 	root.WorldPivot = CFrame.new()
 	root:ScaleTo(Config.World.Scale)
 
-	-- Pack trees (if any) go down after ScaleTo so the pack isn't scaled twice.
-	local FoliageService = require(script.Parent.RaidModules.FoliageService)
-	FoliageService.placeLobby(root)
-
 	-- NPCs are R15-sized and added after ScaleTo so they stay ~5.2 studs tall.
 	local vendor =
 		mannequin(root, "Vendor", Config.world(22), Config.world(-5), Vector3.new(0, 0, 1))

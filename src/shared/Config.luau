@@ -82,6 +82,7 @@ local Config = {
 	-- Foliage pack: clones of Models under ReplicatedStorage/ServerStorage.Assets.Foliage.
 	-- Authored studs (run through Config.world() at placement). Empty pack = no trees.
 	Foliage = {
+		PlaceInLobby = false, -- trees and bushes are raid-only
 		MaxTrees = 72,
 		MaxBushes = 48,
 		LobbyMaxTrees = 12,
@@ -99,6 +100,14 @@ local Config = {
 		ExcludeLobbyPad = 6, -- stash, bench, kiosk, queue pad, spawn
 		GroundRayHeight = 50,
 		GroundRayDepth = 80,
+		-- CollisionFidelity cannot be changed at runtime (TriangleMeshPart docs),
+		-- so pack meshes are made non-collidable and each tree gets a thin cylinder.
+		TrunkRadiusScale = 0.08, -- of the model's min horizontal bbox, unless a trunk part is found
+		TrunkRadiusMin = 0.6,
+		TrunkRadiusMax = 2.5,
+		TrunkHeightMin = 4,
+		TrunkHeightMax = 10,
+		TrunkAttribute = "ZE_TrunkRadius", -- studs at the pack model's scale 1; multiplied by ScaleTo
 	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {

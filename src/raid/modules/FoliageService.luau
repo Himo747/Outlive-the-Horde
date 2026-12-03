@@ -85,13 +85,105 @@ local function stripAndAnchor(model: Model)
 		if d:IsA("LuaSourceContainer") then
 			d:Destroy()
 		elseif d:IsA("BasePart") then
+			-- Pack meshes often use Box/Hull collision on the crown, and some packs
+			-- ship a huge invisible bounding part. CollisionFidelity can't be changed
+			-- at runtime (TriangleMeshPart is plugin-security / not scriptable live),
+			-- so every visual part is made non-collidable. Trees get a cylinder later.
 			d.Anchored = true
 			d.Massless = true
+			d.CanCollide = false
+			d.CanQuery = false
+			d.CanTouch = false
 		end
 	end
 	pcall(function()
 		(model :: any).ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	end)
+end
+
+local function readOverride(model: Model): number?
+	local raw = model:GetAttribute(Config.Foliage.TrunkAttribute)
+	if type(raw) == "number" and raw == raw and raw > 0 then
+		return raw
+	end
+	return nil
+end
+
+-- World-space diameter of a named trunk, or of a clearly-narrow base part.
+local function detectTrunk(model: Model, bboxSize: Vector3): (number?, number?, BasePart?)
+	local named: { BasePart } = {}
+	local lowest: BasePart? = nil
+	local lowestY = math.huge
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") and d.Name ~= "TrunkCollider" then
+			if FoliagePlan.isTrunkName(d.Name) then
+				table.insert(named, d)
+			end
+			if d.Position.Y < lowestY then
+				lowestY = d.Position.Y
+				lowest = d
+			end
+		end
+	end
+	if #named > 0 then
+		local diameter = math.huge
+		local height = 0
+		local part = named[1]
+		for _, p in named do
+			diameter = math.min(diameter, p.Size.X, p.Size.Z)
+			height = math.max(height, p.Size.Y, p.Size.X) -- cylinders often store height on X
+			part = p
+		end
+		return diameter, height, part
+	end
+	-- A low part that is clearly thinner than the crown (not a full-tree hitbox).
+	if lowest then
+		local w = math.min(lowest.Size.X, lowest.Size.Z)
+		if w <= math.min(bboxSize.X, bboxSize.Z) * 0.25 and w > 0.2 then
+			return w, math.max(lowest.Size.Y, 0), lowest
+		end
+	end
+	return nil, nil, nil
+end
+
+-- Invisible anchored cylinder at the base. Walk/pathfinding/bullets hit this; leaves do not.
+local function addTrunkCollider(model: Model, ground: Vector3, scale: number)
+	local cfg = Config.Foliage
+	local _bboxCf, bboxSize = model:GetBoundingBox()
+	local diameter, trunkH, trunkPart = detectTrunk(model, bboxSize)
+	local radius = FoliagePlan.trunkRadius({
+		Override = readOverride(model),
+		Scale = scale,
+		BBoxX = bboxSize.X,
+		BBoxZ = bboxSize.Z,
+		TrunkDiameter = diameter,
+		RadiusScale = cfg.TrunkRadiusScale,
+		RadiusMin = cfg.TrunkRadiusMin,
+		RadiusMax = cfg.TrunkRadiusMax,
+	})
+	local height =
+		FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cfg.TrunkHeightMax)
+	local x, z = ground.X, ground.Z
+	if trunkPart then
+		x = trunkPart.Position.X
+		z = trunkPart.Position.Z
+	end
+	local col = Instance.new("Part")
+	col.Name = "TrunkCollider"
+	col.Shape = Enum.PartType.Cylinder
+	col.Anchored = true
+	col.Massless = true
+	col.CanCollide = true
+	col.CanQuery = true
+	col.CanTouch = false
+	col.CastShadow = false
+	col.Transparency = 1
+	col.Material = Enum.Material.SmoothPlastic
+	col.Color = Color3.fromRGB(80, 70, 60)
+	-- A Roblox cylinder is aligned to the X axis: Size.X is length, Y/Z are diameter.
+	col.Size = Vector3.new(height, radius * 2, radius * 2)
+	col.CFrame = CFrame.new(x, ground.Y + height / 2, z) * CFrame.Angles(0, 0, math.pi / 2)
+	col.Parent = model
 end
 
 -- Plant so the bounding-box bottom sits on the hit point, regardless of Pivot/PrimaryPart.
@@ -153,6 +245,9 @@ local function placeKind(
 			local scale = scaleMin + rand() * (scaleMax - scaleMin)
 			local yaw = rand() * math.pi * 2
 			plant(clone, hit, yaw, scale)
+			if kind == "Tree" then
+				addTrunkCollider(clone, hit, scale)
+			end
 			placed += 1
 		end
 	end
@@ -212,6 +307,9 @@ local function run(
 end
 
 function FoliageService.placeLobby(parent: Instance)
+	if not Config.Foliage.PlaceInLobby then
+		return
+	end
 	local cfg = Config.Foliage
 	run(
 		parent,

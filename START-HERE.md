@@ -54,11 +54,13 @@ cd $HOME\Documents\Outlive-the-Horde
 git pull
 ```
 
-Rojo picks it up automatically. If the update changed `default.project.json`, `lobby.project.json`, or `raid.project.json`, press Ctrl+C in the Rojo window and run the same `.\rojo serve` command again. **This update changed those project files** (it added `ReplicatedStorage.Assets.Foliage`), so restart Rojo once after you pull.
+Rojo picks it up automatically. If the update changed `default.project.json`, `lobby.project.json`, or `raid.project.json`, press Ctrl+C in the Rojo window and run the same `.\rojo serve` command again.
 
 ## Tree pack (foliage)
 
-The greybox no longer places placeholder trees or bushes in the lobby courtyard or the raid town (grass, roads, buildings, loot, and zombie spawns are unchanged). When you drop a tree pack in the folder below, the server scatters clones in park/forest zones: Poisson-disk spacing, a raycast onto the ground, a random yaw and scale, and a keep-out around roads, buildings, extracts, and spawns. The raid layout is deterministic for a given raid id; the lobby uses a fixed seed. If the folder is missing or has no Models, nothing is placed and the Output window prints one `[ZE] No foliage pack found` hint.
+The greybox no longer places placeholder trees or bushes. When you drop a tree pack in the folder below, the server scatters clones **in the raid town only** (the lobby courtyard stays clear). Placement uses Poisson-disk spacing, a raycast onto the ground, a random yaw and scale, and a keep-out around roads, buildings, extracts, and spawns. The layout is deterministic for a given raid id. If the folder is missing or has no Models, nothing is placed and the Output window prints one `[ZE] No foliage pack found` hint.
+
+Pack meshes are not used for collision (their leaf/crown hitboxes are often a huge box, and `CollisionFidelity` cannot be changed at runtime). Every visual part is set `CanCollide`/`CanQuery`/`CanTouch` false, so you can walk and shoot through leaves. Each **tree** gets an invisible anchored cylinder at the trunk (radius is `min(bbox) * 0.08`, clamped 0.6–2.5 studs, or half a named Trunk/Log/Stem part). That cylinder blocks walking, zombie pathfinding, and bullets; bushes have no collision. To tweak one species, select the pack Model and set a number attribute **`ZE_TrunkRadius`** (studs at the model's current size; the placer multiplies it by the random scale). Or change `Config.Foliage.TrunkRadiusScale` / `TrunkRadiusMin` / `TrunkRadiusMax` for every tree.
 
 ### Preferred: insert the pack in Studio (survives `rojo serve`)
 
@@ -89,7 +91,7 @@ Do **not** drop the files under `src/` — only paths listed in `default.project
 
 - It must be a **Model** (not an ungrouped MeshPart, and not a loose Folder of parts). The placer uses `Model:ScaleTo` and `Model:PivotTo`.
 - A **PrimaryPart** at the trunk base is recommended so the pivot is obvious. If it's missing, the placer still plants the model by the bottom of its bounding box, so a slightly off-centre pivot is fine.
-- Anchor the parts. Clones are also anchored, and `ModelStreamingMode` is set to Atomic so a tree streams in as one piece. Hidden scripts on the pack are stripped from clones.
+- Anchor the parts. Clones are also anchored, visual parts are made non-collidable, and `ModelStreamingMode` is set to Atomic so a tree streams in as one piece. Hidden scripts on the pack are stripped from clones. Optional: set `ZE_TrunkRadius` (number, studs) on a tree Model if that species' collider feels too fat or too thin.
 
 ## Done for the day
 
