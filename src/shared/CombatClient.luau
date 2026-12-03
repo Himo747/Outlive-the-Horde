@@ -1,6 +1,7 @@
 --!strict
 -- First-person combat client: viewmodel, ADS, fire/reload input, ammo HUD.
 -- The server validates every shot; this only predicts the kick and ammo.
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,6 +16,7 @@ local Items = require(ReplicatedStorage.Shared.Items)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local Stamina = require(ReplicatedStorage.Shared.Stamina)
+local Stance = require(ReplicatedStorage.Shared.Stance)
 
 local CombatClient = {}
 
@@ -52,6 +54,8 @@ function CombatClient.start()
 	local sprintHeld = false
 	local sprinting = false
 	local stamina = Stamina.new(Config.Sprint.Max)
+	local stance: Stance.Name = "Stand"
+	local waistBase: { Motor: Motor6D, C0: CFrame }? = nil
 	local reloadClock = 0
 	local reloadDur = 0
 	local reloadEmpty = false
@@ -124,14 +128,12 @@ function CombatClient.start()
 		TextXAlignment = Enum.TextXAlignment.Right,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -20, 1, -72),
-		Size = UDim2.fromOffset(420, 36),
-		Visible = false,
-		Text = "I / G  Inventory    R  Reload    Shift  Sprint    F3  Debug",
+		Size = UDim2.fromOffset(560, 36),
+		Visible = true,
+		Text = "Tab  Inventory    Shift  Sprint    C  Crouch    Z  Prone    R  Reload    F3  Debug",
 	}) :: TextLabel
 
-	pcall(function()
-		game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
-	end)
+	InputUtil.disablePlayerList()
 
 	-- Viewmodel: a simple gun block parented to the camera
 	local view = Instance.new("Model")
@@ -167,11 +169,81 @@ function CombatClient.start()
 		return player:GetAttribute("ZE_InRaid") == true
 	end
 
+	local function stanceCfg(): Stance.Config
+		local cap = if player:GetAttribute("ZE_Encumbered") == true
+			then Config.Sprint.HeavySpeed
+			else Config.Sprint.Speed
+		return {
+			WalkSpeed = Config.Sprint.WalkSpeed,
+			SprintSpeed = cap,
+			CrouchSpeed = Config.Stance.CrouchSpeed,
+			ProneSpeed = Config.Stance.ProneSpeed,
+			CrouchCameraY = Config.Stance.CrouchCameraY,
+			ProneCameraY = Config.Stance.ProneCameraY,
+			CrouchHipMul = Config.Stance.CrouchHipMul,
+			ProneHipMul = Config.Stance.ProneHipMul,
+			CrouchSpreadMul = Config.Stance.CrouchSpreadMul,
+			ProneSpreadMul = Config.Stance.ProneSpreadMul,
+			StandClearance = Config.Stance.StandClearance,
+			CrouchClearance = Config.Stance.CrouchClearance,
+		}
+	end
+
+	local function poseCharacter(char: Model, name: Stance.Name)
+		local waist = char:FindFirstChild("Waist", true)
+		if not (waist and waist:IsA("Motor6D")) then
+			return
+		end
+		local stored = waistBase
+		local base: { Motor: Motor6D, C0: CFrame }
+		if stored and stored.Motor == waist then
+			base = stored
+		else
+			base = { Motor = waist, C0 = waist.C0 }
+			waistBase = base
+		end
+		local pitch, forward = Stance.waistTilt(name)
+		waist.C0 = base.C0 * CFrame.new(0, 0, forward) * CFrame.Angles(pitch, 0, 0)
+	end
+
+	local function roomFor(kind: Stance.Clearance): boolean
+		if kind == "none" then
+			return true
+		end
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not (char and hrp and hrp:IsA("BasePart")) then
+			return true
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { char }
+		local up = Stance.clearanceHeight(kind, stanceCfg())
+		return Workspace:Raycast(hrp.Position, Vector3.new(0, up, 0), params) == nil
+	end
+
+	local function zombieParts(): { Instance }
+		local parts: { Instance } = {}
+		for _, inst in CollectionService:GetTagged(Config.Tags.Zombie) do
+			local model: Instance? = if inst:IsA("Model")
+				then inst
+				else inst:FindFirstAncestorOfClass("Model")
+			if model then
+				for _, d in model:GetDescendants() do
+					if d:IsA("BasePart") and d.CanQuery then
+						table.insert(parts, d)
+					end
+				end
+			end
+		end
+		return parts
+	end
+
 	local function refreshAmmo()
 		local show = inRaidNow() and state.DefId ~= nil
 		ammo.Visible = show
 		cross.Visible = show
-		hint.Visible = show
+		hint.Visible = true
 		if not show then
 			return
 		end
@@ -199,6 +271,24 @@ function CombatClient.start()
 				hitmark.TextTransparency = 1
 			end
 		end)
+	end
+
+	local function setStance(next: Stance.Name, source: string)
+		if next == stance then
+			return
+		end
+		if not roomFor(Stance.needsClearance(stance, next)) then
+			flash("NO ROOM TO STAND", Color3.fromRGB(220, 200, 120))
+			return
+		end
+		stance = next
+		DebugHud.noteInput("Stance " .. source .. " -> " .. next)
+		player:SetAttribute("ZE_Stance", next)
+		local char = player.Character
+		if char then
+			poseCharacter(char, next)
+		end
+		Remotes.get(Config.Remotes.Combat):FireServer("Stance", next)
 	end
 
 	local function now(): number
@@ -247,21 +337,41 @@ function CombatClient.start()
 		recoil += def.RecoilPitch or 1
 		refreshAmmo()
 		local range = def.Range or Config.Combat.DefaultRange
+		local zparams = RaycastParams.new()
+		zparams.FilterType = Enum.RaycastFilterType.Include
+		zparams.FilterDescendantsInstances = zombieParts()
+		local zhit = Workspace:Raycast(origin, look * range, zparams)
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Exclude
 		local exclude: { Instance } = { view }
 		if player.Character then
 			table.insert(exclude, player.Character)
 		end
+		for _, inst in CollectionService:GetTagged(Config.Tags.Zombie) do
+			table.insert(exclude, inst)
+		end
 		params.FilterDescendantsInstances = exclude
 		local world = Workspace:Raycast(origin, look * range, params)
-		local hitPos = if world then world.Position else origin + look * range
+		local zT = if zhit then zhit.Distance else range + 1
+		local wT = if world then world.Distance else range + 1
+		local inst: BasePart? = nil
+		local hitPos: Vector3
+		if zhit and zT <= wT then
+			inst = zhit.Instance
+			hitPos = zhit.Position
+		elseif world then
+			inst = world.Instance
+			hitPos = world.Position
+		else
+			hitPos = origin + look * range
+		end
 		local kind = "Miss"
-		if world and world.Instance then
-			local inst = world.Instance
+		if inst then
+			local model = inst:FindFirstAncestorWhichIsA("Model")
 			if
 				inst:HasTag(Config.Tags.Zombie)
 				or (inst.Parent and inst.Parent:HasTag(Config.Tags.Zombie))
+				or (model ~= nil and model:HasTag(Config.Tags.Zombie))
 			then
 				kind = "Zombie"
 			elseif
@@ -363,7 +473,17 @@ function CombatClient.start()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, sunk)
-		if not inRaidNow() or InputUtil.typing() then
+		if InputUtil.typing() then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.LeftShift then
+			sprintHeld = true
+		elseif input.KeyCode == Enum.KeyCode.C then
+			setStance(Stance.toggleCrouch(stance), "C")
+		elseif input.KeyCode == Enum.KeyCode.Z then
+			setStance(Stance.toggleProne(stance), "Z")
+		end
+		if not inRaidNow() then
 			return
 		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -386,8 +506,6 @@ function CombatClient.start()
 			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Primary")
 		elseif input.KeyCode == Enum.KeyCode.Two then
 			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Secondary")
-		elseif input.KeyCode == Enum.KeyCode.LeftShift then
-			sprintHeld = true
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
@@ -422,21 +540,56 @@ function CombatClient.start()
 			if not active then
 				ads = false
 				fireHeld = false
-				sprintHeld = false
-				sprinting = false
-				camera.FieldOfView = 70
 				view.Parent = nil
 				ammo.Visible = false
 				cross.Visible = false
-				stamBg.Visible = false
-				hint.Visible = false
 			else
 				attachView()
 				refreshAmmo()
-				hint.Visible = true
 			end
+			hint.Visible = true
 		end
+
+		local wantSprint = sprintHeld
+			and Stance.canSprint(stance)
+			and not MouseLock.isFree()
+			and not ads
+		sprinting = Stamina.step(stamina, os.clock(), dt, wantSprint, {
+			Max = Config.Sprint.Max,
+			Drain = Config.Sprint.Drain,
+			Regen = Config.Sprint.Regen,
+			RegenDelay = Config.Sprint.RegenDelay,
+			Restart = Config.Sprint.Restart,
+		})
+		if sprinting then
+			ads = false
+		end
+		stamBg.Visible = true
+		stamFill.Size = UDim2.fromScale(stamina.Value / Config.Sprint.Max, 1)
+		stamFill.BackgroundColor3 = if sprinting
+			then Color3.fromRGB(230, 200, 90)
+			else Color3.fromRGB(180, 180, 140)
+
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and char then
+			hum.WalkSpeed = Stance.walkSpeed(stance, sprinting, stanceCfg())
+			if stance == "Stand" then
+				if char:GetAttribute("ZE_RestJump") == nil then
+					char:SetAttribute("ZE_RestJump", hum.JumpHeight)
+				end
+				local restJump = char:GetAttribute("ZE_RestJump")
+				hum.JumpHeight = if type(restJump) == "number" then restJump else 7.2
+			else
+				hum.JumpHeight = 0
+			end
+			local cam = Vector3.new(0, Stance.cameraY(stance, stanceCfg()), 0)
+			hum.CameraOffset = hum.CameraOffset:Lerp(cam, math.min(1, dt * 12))
+		end
+
 		if not active then
+			local fovLobby = if sprinting then Config.Sprint.Fov else 70
+			camera.FieldOfView += (fovLobby - camera.FieldOfView) * math.min(1, dt * 10)
 			return
 		end
 
@@ -452,32 +605,8 @@ function CombatClient.start()
 		end
 		wasReloading = state.Reloading
 
-		local wantSprint = sprintHeld and not MouseLock.isFree() and not ads
-		sprinting = Stamina.step(stamina, os.clock(), dt, wantSprint, {
-			Max = Config.Sprint.Max,
-			Drain = Config.Sprint.Drain,
-			Regen = Config.Sprint.Regen,
-			RegenDelay = Config.Sprint.RegenDelay,
-			Restart = Config.Sprint.Restart,
-		})
 		if sprinting and state.Reloading then
 			Remotes.get(Config.Remotes.Combat):FireServer("ReloadCancel")
-		end
-		if sprinting then
-			ads = false
-		end
-		stamBg.Visible = true
-		stamFill.Size = UDim2.fromScale(stamina.Value / Config.Sprint.Max, 1)
-		stamFill.BackgroundColor3 = if sprinting
-			then Color3.fromRGB(230, 200, 90)
-			else Color3.fromRGB(180, 180, 140)
-
-		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			local cap = if player:GetAttribute("ZE_Encumbered") == true
-				then Config.Sprint.HeavySpeed
-				else Config.Sprint.Speed
-			hum.WalkSpeed = if sprinting then cap else Config.Sprint.WalkSpeed
 		end
 
 		local def = if state.DefId then Items.get(state.DefId) else nil
@@ -563,6 +692,14 @@ function CombatClient.start()
 	player:GetAttributeChangedSignal("ZE_InRaid"):Connect(function()
 		refreshAmmo()
 		attachView()
+	end)
+	player.CharacterAdded:Connect(function(newChar)
+		waistBase = nil
+		task.defer(function()
+			if player.Character == newChar then
+				poseCharacter(newChar, stance)
+			end
+		end)
 	end)
 end
 

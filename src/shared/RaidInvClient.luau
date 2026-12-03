@@ -1,8 +1,8 @@
 --!strict
--- In-raid gear / backpack panel. Tab or I toggles it and frees the mouse.
+-- Tab is the primary inventory key in the lobby (stash) and in a raid (pack panel).
+-- I and G are backups. The CoreGui player list is disabled so Tab isn't eaten.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
@@ -10,10 +10,23 @@ local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
 local DebugHud = require(ReplicatedStorage.Shared.DebugHud)
 local InputUtil = require(ReplicatedStorage.Shared.InputUtil)
+local InventoryOpen = require(ReplicatedStorage.Shared.InventoryOpen)
 local MouseLock = require(ReplicatedStorage.Shared.MouseLock)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 
 local RaidInvClient = {}
+
+export type LobbyHook = {
+	isOpen: () -> boolean,
+	requestOpen: () -> (),
+	close: () -> (),
+}
+
+local lobbyHook: LobbyHook? = nil
+
+function RaidInvClient.bindLobby(hook: LobbyHook)
+	lobbyHook = hook
+end
 
 local CELL = 32
 
@@ -125,22 +138,40 @@ function RaidInvClient.start()
 		MouseLock.set("Inventory", false)
 	end
 
+	local toastGui = Instance.new("ScreenGui")
+	toastGui.Name = "ZE_InvToast"
+	toastGui.ResetOnSpawn = false
+	toastGui.IgnoreGuiInset = true
+	toastGui.DisplayOrder = 60
+	toastGui.Parent = player:WaitForChild("PlayerGui")
+	local toast = Instance.new("TextLabel")
+	toast.BackgroundTransparency = 1
+	toast.Font = Enum.Font.GothamMedium
+	toast.TextSize = 18
+	toast.TextColor3 = Color3.fromRGB(230, 220, 160)
+	toast.AnchorPoint = Vector2.new(0.5, 0)
+	toast.Position = UDim2.fromScale(0.5, 0.14)
+	toast.Size = UDim2.fromOffset(420, 28)
+	toast.Text = ""
+	toast.TextTransparency = 1
+	toast.Parent = toastGui
+
+	local function announce(text: string)
+		print("[ZE]", text)
+		toast.Text = text
+		toast.TextTransparency = 0
+		task.delay(1.6, function()
+			if toast.Text == text then
+				toast.TextTransparency = 1
+			end
+		end)
+	end
+
 	local function show()
-		if not inRaidNow() then
-			return
-		end
 		open = true
 		gui.Enabled = true
 		MouseLock.set("Inventory", true)
 		Remotes.get(Config.Remotes.RaidInv):FireServer("Open")
-	end
-
-	local function toggle()
-		if open then
-			hide()
-		else
-			show()
-		end
 	end
 
 	close.Activated:Connect(hide)
@@ -163,33 +194,48 @@ function RaidInvClient.start()
 		return a
 	end
 	local function requestToggle(source: string)
-		if not inRaidNow() or InputUtil.typing() then
+		local hook = lobbyHook
+		local decision = InventoryOpen.decide({
+			Typing = InputUtil.typing(),
+			InRaid = inRaidNow(),
+			RaidOpen = open,
+			LobbyOpen = if hook then hook.isOpen() else false,
+		})
+		if decision == "ignore" then
 			return
 		end
-		DebugHud.noteInput("Inventory " .. source)
-		toggle()
+		DebugHud.noteInput("Inventory " .. source .. " -> " .. decision)
+		if decision == "raid-show" then
+			show()
+			announce("Inventory opened")
+		elseif decision == "raid-hide" then
+			hide()
+		elseif decision == "lobby-show" then
+			announce("Inventory opened")
+			if hook then
+				hook.requestOpen()
+			end
+		elseif decision == "lobby-hide" then
+			if hook then
+				hook.close()
+			end
+		end
 	end
-	bind("InvTab", Enum.KeyCode.Tab).Pressed:Connect(function()
-		requestToggle("IAS Tab")
-	end)
+	-- I/G backups may also fire from IAS; Tab is bound only on UserInputService
+	-- so the CoreGui player list can't swallow it after we disable that GUI.
 	bind("InvI", Enum.KeyCode.I).Pressed:Connect(function()
 		requestToggle("IAS I")
 	end)
 	bind("InvG", Enum.KeyCode.G).Pressed:Connect(function()
 		requestToggle("IAS G")
 	end)
-	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
-	end)
-	-- UIS fallback: Tab is often sunk by the CoreGui player list; I and G are primary.
-	UserInputService.InputBegan:Connect(function(input, _sunk)
-		if
-			input.KeyCode == Enum.KeyCode.I
-			or input.KeyCode == Enum.KeyCode.G
-			or input.KeyCode == Enum.KeyCode.Tab
-		then
-			requestToggle("UIS " .. input.KeyCode.Name)
+	InputUtil.disablePlayerList()
+	UserInputService.InputBegan:Connect(function(input, _gameProcessed)
+		if not InventoryOpen.isInventoryKey(input.KeyCode.Name) then
+			return
 		end
+		-- Ignore gameProcessed except when a TextBox has focus (handled in decide).
+		requestToggle("UIS " .. input.KeyCode.Name)
 	end)
 
 	local function paint()

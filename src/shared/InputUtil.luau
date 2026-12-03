@@ -40,4 +40,25 @@ function InputUtil.typing(): boolean
 	return game:GetService("UserInputService"):GetFocusedTextBox() ~= nil
 end
 
+-- Tab is eaten by the CoreGui player list until this succeeds. Retry until it sticks.
+function InputUtil.disablePlayerList()
+	task.spawn(function()
+		local starter = game:GetService("StarterGui")
+		for _ = 1, 40 do
+			local ok = pcall(function()
+				starter:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+			end)
+			local off = false
+			pcall(function()
+				off = starter:GetCoreGuiEnabled(Enum.CoreGuiType.PlayerList) == false
+			end)
+			if ok and off then
+				return
+			end
+			task.wait(0.2)
+		end
+		warn("[ZE] could not disable CoreGui PlayerList; Tab may still be eaten")
+	end)
+end
+
 return InputUtil

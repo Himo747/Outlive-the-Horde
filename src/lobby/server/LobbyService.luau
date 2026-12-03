@@ -420,6 +420,11 @@ function LobbyService.start()
 				stashStack(player, a, b)
 			elseif action == "Close" then
 				at[player] = nil
+			elseif action == "OpenInv" then
+				-- Tab / I / G in the lobby: open stash and set session so Grid moves are legal.
+				if player:GetAttribute("ZE_InRaid") ~= true then
+					open(player, "Stash")
+				end
 			end
 		end
 	)

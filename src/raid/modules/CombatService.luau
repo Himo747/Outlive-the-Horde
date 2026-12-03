@@ -9,7 +9,9 @@ local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Items = require(ReplicatedStorage.Shared.Items)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local Stance = require(ReplicatedStorage.Shared.Stance)
 local Util = require(ReplicatedStorage.Shared.Util)
+local ZombieHit = require(ReplicatedStorage.Shared.ZombieHit)
 local RaidService = require(script.Parent.RaidService)
 local ZombieService = require(script.Parent.ZombieService)
 
@@ -231,6 +233,136 @@ local function dummyHit(part: BasePart, damage: number, _head: boolean): boolean
 	return true
 end
 
+local function stanceCfg(player: Player): Stance.Config
+	local cap = if player:GetAttribute("ZE_Encumbered") == true
+		then Config.Sprint.HeavySpeed
+		else Config.Sprint.Speed
+	return {
+		WalkSpeed = Config.Sprint.WalkSpeed,
+		SprintSpeed = cap,
+		CrouchSpeed = Config.Stance.CrouchSpeed,
+		ProneSpeed = Config.Stance.ProneSpeed,
+		CrouchCameraY = Config.Stance.CrouchCameraY,
+		ProneCameraY = Config.Stance.ProneCameraY,
+		CrouchHipMul = Config.Stance.CrouchHipMul,
+		ProneHipMul = Config.Stance.ProneHipMul,
+		CrouchSpreadMul = Config.Stance.CrouchSpreadMul,
+		ProneSpreadMul = Config.Stance.ProneSpreadMul,
+		StandClearance = Config.Stance.StandClearance,
+		CrouchClearance = Config.Stance.CrouchClearance,
+	}
+end
+
+local waistSeen: { [Motor6D]: boolean } = {}
+local waistBase: { [Motor6D]: CFrame } = {}
+
+local function poseCharacter(char: Model, name: Stance.Name)
+	local waist = char:FindFirstChild("Waist", true)
+	if not (waist and waist:IsA("Motor6D")) then
+		return
+	end
+	if waistSeen[waist] ~= true then
+		waistSeen[waist] = true
+		waistBase[waist] = waist.C0
+	end
+	local pitch, forward = Stance.waistTilt(name)
+	waist.C0 = waistBase[waist] * CFrame.new(0, 0, forward) * CFrame.Angles(pitch, 0, 0)
+end
+
+local function roomFor(player: Player, kind: Stance.Clearance): boolean
+	if kind == "none" then
+		return true
+	end
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (char and hrp and hrp:IsA("BasePart")) then
+		return true
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	local up = Stance.clearanceHeight(kind, stanceCfg(player))
+	return workspace:Raycast(hrp.Position, Vector3.new(0, up, 0), params) == nil
+end
+
+local function applyStance(player: Player, raw: unknown)
+	if Stance.parse(raw) == nil then
+		return
+	end
+	local nextStance: Stance.Name = Stance.of(raw)
+	local current: Stance.Name = Stance.of(player:GetAttribute("ZE_Stance"))
+	if not roomFor(player, Stance.needsClearance(current, nextStance)) then
+		return
+	end
+	player:SetAttribute("ZE_Stance", nextStance)
+	local char = player.Character
+	if not char then
+		return
+	end
+	char:SetAttribute("ZE_Stance", nextStance)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum then
+		return
+	end
+	local restHip = hum.HipHeight
+	local storedHip = char:GetAttribute("ZE_RestHip")
+	if type(storedHip) == "number" then
+		restHip = storedHip
+	else
+		char:SetAttribute("ZE_RestHip", restHip)
+	end
+	hum.HipHeight = Stance.hipHeight(nextStance, restHip, stanceCfg(player))
+	local restJump = hum.JumpHeight
+	local storedJump = char:GetAttribute("ZE_RestJump")
+	if type(storedJump) == "number" then
+		restJump = storedJump
+	else
+		char:SetAttribute("ZE_RestJump", restJump)
+	end
+	if nextStance == "Stand" then
+		hum.JumpHeight = restJump
+	else
+		hum.JumpHeight = 0
+	end
+	poseCharacter(char, nextStance)
+	local cap = Stance.maxSpeed(nextStance, stanceCfg(player))
+	if hum.WalkSpeed > cap then
+		hum.WalkSpeed = cap
+	end
+end
+
+local function zombieParts(): { Instance }
+	local parts: { Instance } = {}
+	for _, inst in CollectionService:GetTagged(Config.Tags.Zombie) do
+		local model: Instance? = if inst:IsA("Model")
+			then inst
+			else inst:FindFirstAncestorOfClass("Model")
+		if model then
+			for _, d in model:GetDescendants() do
+				if d:IsA("BasePart") and d.CanQuery then
+					table.insert(parts, d)
+				end
+			end
+		end
+	end
+	return parts
+end
+
+local function capWalkspeeds()
+	for _, player in Players:GetPlayers() do
+		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			local cap = Stance.maxSpeed(
+				Stance.of(player:GetAttribute("ZE_Stance")) :: Stance.Name,
+				stanceCfg(player)
+			)
+			if hum.WalkSpeed > cap + 0.1 then
+				hum.WalkSpeed = cap
+			end
+		end
+	end
+end
+
 local function fire(player: Player, payload: any)
 	if type(payload) ~= "table" then
 		return
@@ -297,13 +429,23 @@ local function fire(player: Player, payload: any)
 	end
 	local ads = payload.Ads == true
 	local spread = if ads then (def.SpreadAds or 0.5) else (def.SpreadHip or 2)
+	local stanceName: Stance.Name = Stance.of(player:GetAttribute("ZE_Stance"))
+	spread *= Stance.spreadMul(stanceName, stanceCfg(player))
 	dx, dy, dz = CombatMath.spread(dx, dy, dz, spread, rng:NextNumber(), rng:NextNumber())
 	local range = def.Range or Config.Combat.DefaultRange
 
 	gun.InMag -= 1
 	gun.LastFire = now
 
-	-- World ray (walls, dummies). Exclude all player characters; those use rewind boxes.
+	-- Zombies are server-owned, so we raycast their live parts (no rewind).
+	local origin = Vector3.new(ox, oy, oz)
+	local dir = Vector3.new(dx, dy, dz) * range
+	local zparams = RaycastParams.new()
+	zparams.FilterType = Enum.RaycastFilterType.Include
+	zparams.FilterDescendantsInstances = zombieParts()
+	local zhit = workspace:Raycast(origin, dir, zparams)
+
+	-- World ray (walls, dummies). Exclude player characters and zombies.
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local exclude: { Instance } = {}
@@ -312,10 +454,13 @@ local function fire(player: Player, payload: any)
 			table.insert(exclude, p.Character)
 		end
 	end
+	for _, inst in CollectionService:GetTagged(Config.Tags.Zombie) do
+		table.insert(exclude, inst)
+	end
 	params.FilterDescendantsInstances = exclude
-	local world =
-		workspace:Raycast(Vector3.new(ox, oy, oz), Vector3.new(dx, dy, dz) * range, params)
+	local world = workspace:Raycast(origin, dir, params)
 	local worldT = if world then world.Distance else range
+	local zT = if zhit then zhit.Distance else range + 1
 
 	local boxes: { CombatMath.Box } = {}
 	local snap = snapAt(when)
@@ -352,13 +497,13 @@ local function fire(player: Player, payload: any)
 			end
 		end
 	end
-	local hit = CombatMath.firstHit(ox, oy, oz, dx, dy, dz, worldT, boxes)
+	local hit = CombatMath.firstHit(ox, oy, oz, dx, dy, dz, math.min(worldT, zT), boxes)
 
 	local kind = "Miss"
 	local damage = 0
 	local name = ""
 	local isHead = false
-	if hit and hit.T <= worldT then
+	if hit and hit.T <= worldT and hit.T <= zT then
 		local targetId = tonumber(hit.Id)
 		local target = if targetId then Players:GetPlayerByUserId(targetId) else nil
 		local other = if target then RaidService.getMember(target) else nil
@@ -379,18 +524,26 @@ local function fire(player: Player, payload: any)
 				name = target.DisplayName
 			end
 		end
-	elseif world and world.Instance then
-		local inst = world.Instance
+	elseif zhit and zhit.Instance and zT <= worldT then
+		local inst = zhit.Instance
 		if inst:IsA("BasePart") then
-			isHead = inst.Name == "Head"
-			damage = def.Damage * (if isHead then (def.HeadMul or 2) else 1)
+			isHead = ZombieHit.isHead(inst.Name)
+			damage = def.Damage * ZombieHit.multiplier(inst.Name)
 			damage = math.max(1, math.floor(damage + 0.5))
 			local zh = zombieOf(inst)
 			if zh and zh.Health > 0 then
 				zh:TakeDamage(damage)
 				kind = "Zombie"
 				name = "Zombie"
-			elseif dummyHit(inst, damage, isHead) then
+			end
+		end
+	elseif world and world.Instance then
+		local inst = world.Instance
+		if inst:IsA("BasePart") then
+			isHead = inst.Name == "Head"
+			damage = def.Damage * (if isHead then (def.HeadMul or 2) else 1)
+			damage = math.max(1, math.floor(damage + 0.5))
+			if dummyHit(inst, damage, isHead) then
 				kind = "Dummy"
 				name = "Target"
 			else
@@ -523,28 +676,29 @@ function CombatService.start()
 				cancelReload(player)
 			elseif action == "Select" then
 				selectSlot(player, a)
+			elseif action == "Stance" then
+				applyStance(player, a)
 			end
 		end)
 	game:GetService("RunService").Heartbeat:Connect(function()
 		if RaidService.isRunning() then
 			takeSnapshot()
-			-- Soft server cap so sprint can't be pushed past the configured max.
-			for _, player in Players:GetPlayers() do
-				if RaidService.isInRaid(player) then
-					local hum = player.Character
-						and player.Character:FindFirstChildOfClass("Humanoid")
-					if hum then
-						local cap = if player:GetAttribute("ZE_Encumbered") == true
-							then Config.Sprint.HeavySpeed
-							else Config.Sprint.Speed
-						if hum.WalkSpeed > cap + 0.1 then
-							hum.WalkSpeed = cap
-						end
-					end
-				end
-			end
 		end
+		capWalkspeeds()
 	end)
+	local function hookPlayer(player: Player)
+		player.CharacterAdded:Connect(function(char)
+			task.defer(function()
+				if player.Character == char then
+					applyStance(player, player:GetAttribute("ZE_Stance") or "Stand")
+				end
+			end)
+		end)
+	end
+	for _, player in Players:GetPlayers() do
+		hookPlayer(player)
+	end
+	Players.PlayerAdded:Connect(hookPlayer)
 	Players.PlayerRemoving:Connect(function(player)
 		kits[player] = nil
 	end)

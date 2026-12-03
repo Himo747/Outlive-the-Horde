@@ -751,13 +751,28 @@ DebugHud.run("MouseLock", MouseLock.start)
 DebugHud.run("RaidHud", function()
 	require(ReplicatedStorage.Shared.RaidHud).start()
 end)
+DebugHud.run("LobbyMusic", function()
+	require(ReplicatedStorage.Shared.LobbyMusic).start()
+end)
 DebugHud.run("CombatClient", function()
 	require(ReplicatedStorage.Shared.CombatClient).start()
 end)
 DebugHud.run("LootClient", function()
 	require(ReplicatedStorage.Shared.LootClient).start()
 end)
+local RaidInvClient = require(ReplicatedStorage.Shared.RaidInvClient)
 DebugHud.run("RaidInvClient", function()
-	require(ReplicatedStorage.Shared.RaidInvClient).start()
+	RaidInvClient.start()
 end)
-print("[ZE] lobby client started — F3 debug overlay, I/G inventory, R reload, Shift sprint")
+RaidInvClient.bindLobby({
+	isOpen = function()
+		return openKind ~= nil
+	end,
+	requestOpen = function()
+		Remotes.get(Config.Remotes.Stash):FireServer("OpenInv")
+	end,
+	close = close,
+})
+print(
+	"[ZE] lobby client started — F3 debug overlay, Tab inventory, Shift sprint, C crouch, Z prone"
+)

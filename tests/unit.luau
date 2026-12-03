@@ -64,6 +64,9 @@ local ZombieBrain = loadShared("ZombieBrain")
 local Stamina = loadShared("Stamina")
 local Sounds = loadShared("Sounds")
 local LootTables = loadShared("LootTables")
+local InventoryOpen = loadShared("InventoryOpen")
+local ZombieHit = loadShared("ZombieHit")
+local Stance = loadShared("Stance")
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -460,6 +463,131 @@ do
 	check("meds: bandage heals over time", med ~= nil and med.Heal == 20 and med.HealSeconds == 3)
 	check("sprint config present", Config.Sprint.Restart == 20 and Config.Sprint.Speed == 24)
 	check("zombie hear range is authored", Config.Zombie.HearRange == 90)
+end
+
+-- ── Inventory toggle routing ──
+do
+	check(
+		"inv: typing is ignored",
+		InventoryOpen.decide({ Typing = true, InRaid = true, RaidOpen = false, LobbyOpen = false })
+			== "ignore"
+	)
+	check(
+		"inv: raid opens pack",
+		InventoryOpen.decide({ Typing = false, InRaid = true, RaidOpen = false, LobbyOpen = false })
+			== "raid-show"
+	)
+	check(
+		"inv: raid closes pack",
+		InventoryOpen.decide({ Typing = false, InRaid = true, RaidOpen = true, LobbyOpen = false })
+			== "raid-hide"
+	)
+	check(
+		"inv: lobby opens stash",
+		InventoryOpen.decide({ Typing = false, InRaid = false, RaidOpen = false, LobbyOpen = false })
+			== "lobby-show"
+	)
+	check(
+		"inv: lobby closes stash",
+		InventoryOpen.decide({ Typing = false, InRaid = false, RaidOpen = false, LobbyOpen = true })
+			== "lobby-hide"
+	)
+	check(
+		"inv: raid wins over a leftover lobby flag",
+		InventoryOpen.decide({ Typing = false, InRaid = true, RaidOpen = false, LobbyOpen = true })
+			== "raid-show"
+	)
+	check("inv: Tab is primary key", InventoryOpen.isInventoryKey("Tab") == true)
+	check(
+		"inv: I and G are backups",
+		InventoryOpen.isInventoryKey("I") and InventoryOpen.isInventoryKey("G")
+	)
+	check("inv: other keys ignored", InventoryOpen.isInventoryKey("R") == false)
+end
+
+-- ── Zombie hitboxes ──
+do
+	check("hit: head is 2x", ZombieHit.multiplier("Head") == 2 and ZombieHit.isHead("Head"))
+	check(
+		"hit: eye counts as head",
+		ZombieHit.isHead("Eye") and ZombieHit.multiplier("LeftEye") == 2
+	)
+	check(
+		"hit: torso is 1x",
+		ZombieHit.multiplier("UpperTorso") == 1 and ZombieHit.multiplier("HumanoidRootPart") == 1
+	)
+	check("hit: arm is 0.75x", ZombieHit.multiplier("LeftUpperArm") == 0.75)
+	check("hit: leg is 0.75x", ZombieHit.multiplier("RightLowerLeg") == 0.75)
+	check("hit: foot is 0.75x", ZombieHit.multiplier("LeftFoot") == 0.75)
+	check("hit: unknown defaults to 1x", ZombieHit.multiplier("Something") == 1)
+end
+
+-- ── Stance ──
+do
+	local cfg: Stance.Config = {
+		WalkSpeed = 16,
+		SprintSpeed = 24,
+		CrouchSpeed = 8,
+		ProneSpeed = 3.5,
+		CrouchCameraY = -1.15,
+		ProneCameraY = -2.35,
+		CrouchHipMul = 0.55,
+		ProneHipMul = 0.22,
+		CrouchSpreadMul = 0.7,
+		ProneSpreadMul = 0.45,
+		StandClearance = 5.5,
+		CrouchClearance = 3.2,
+	}
+	check(
+		"stance: C toggles crouch on/off",
+		Stance.toggleCrouch("Stand") == "Crouch" and Stance.toggleCrouch("Crouch") == "Stand"
+	)
+	check("stance: C from prone goes to crouch", Stance.toggleCrouch("Prone") == "Crouch")
+	check(
+		"stance: Z toggles prone on/off",
+		Stance.toggleProne("Stand") == "Prone" and Stance.toggleProne("Prone") == "Stand"
+	)
+	check(
+		"stance: cannot sprint while crouched or prone",
+		Stance.canSprint("Stand")
+			and not Stance.canSprint("Crouch")
+			and not Stance.canSprint("Prone")
+	)
+	check("stance: prone walk speed", Stance.walkSpeed("Prone", true, cfg) == 3.5)
+	check("stance: crouch ignores sprint request", Stance.walkSpeed("Crouch", true, cfg) == 8)
+	check("stance: stand sprint", Stance.walkSpeed("Stand", true, cfg) == 24)
+	check("stance: spread bonus crouched", Stance.spreadMul("Crouch", cfg) == 0.7)
+	check("stance: spread bonus prone", Stance.spreadMul("Prone", cfg) == 0.45)
+	check("stance: hip drops when prone", Stance.hipHeight("Prone", 2, cfg) == 2 * 0.22)
+	check(
+		"stance: stand needs clearance from crouch",
+		Stance.needsClearance("Crouch", "Stand") == "stand"
+	)
+	check(
+		"stance: crouch from prone needs mid clearance",
+		Stance.needsClearance("Prone", "Crouch") == "crouch"
+	)
+	check(
+		"stance: dropping to prone needs no clearance",
+		Stance.needsClearance("Stand", "Prone") == "none"
+	)
+	check("stance: camera lowers when crouched", Stance.cameraY("Crouch", cfg) == -1.15)
+	check(
+		"stance: parse rejects junk",
+		Stance.parse("slide") == nil and Stance.parse("Stand") == "Stand"
+	)
+end
+
+-- ── Lobby audio config ──
+do
+	check("audio: haunted piano is the lobby track", Config.Audio.LobbyMusic == 1840163823)
+	check(
+		"audio: fallbacks listed",
+		#Config.Audio.LobbyMusicFallbacks == 2
+			and Config.Audio.LobbyMusicFallbacks[1] == 9039374338
+			and Config.Audio.LobbyMusicFallbacks[2] == 9042437001
+	)
+	check("audio: lobby volume is low", Config.Audio.LobbyMusicVolume == 0.3)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

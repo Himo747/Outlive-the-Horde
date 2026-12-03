@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 local Config = require(ReplicatedStorage.Shared.Config)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
 local ZombieBrain = require(ReplicatedStorage.Shared.ZombieBrain)
+local ZombieLook = require(ReplicatedStorage.Shared.ZombieLook)
 local RaidService = require(script.Parent.RaidService)
 
 local ZombieService = {}
@@ -34,6 +35,8 @@ type Zombie = {
 	GroanAt: number,
 	State: string,
 	DesiredMove: Vector3,
+	Joints: ZombieLook.Joints,
+	AnimT: number,
 }
 
 local pack: { Zombie } = {}
@@ -74,79 +77,18 @@ end
 
 local function buildOne(parent: Instance, x: number, z: number): Zombie?
 	local origin = originOf()
-	local m = Instance.new("Model")
-	m.Name = "Zombie"
-	m:AddTag(Config.Tags.Zombie)
-	m.Parent = parent
-
 	local start = Vector3.new(origin.X + Config.world(x), origin.Y + 40, origin.Z + Config.world(z))
 	local params = RaycastParams.new()
-	params.FilterDescendantsInstances = { m }
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local hit = Workspace:Raycast(start, Vector3.new(0, -80, 0), params)
 	local y = if hit then hit.Position.Y + 3 else origin.Y + 3
-
-	local root = Instance.new("Part")
-	root.Name = "HumanoidRootPart"
-	root.Size = Vector3.new(2, 2, 1)
-	root.CFrame = CFrame.new(start.X, y, start.Z)
-	root.Color = Color3.fromRGB(70, 86, 62)
-	root.Material = Enum.Material.SmoothPlastic
-	root.Anchored = false
-	root.CanCollide = true
-	root.Parent = m
-
-	-- R6-style names: a full R15 without Motor6Ds often refuses to walk.
-	local torso = Instance.new("Part")
-	torso.Name = "Torso"
-	torso.Size = Vector3.new(2, 2, 1)
-	torso.Color = Color3.fromRGB(62, 74, 54)
-	torso.Material = Enum.Material.SmoothPlastic
-	torso.Massless = true
-	torso.CanCollide = false
-	torso.Parent = m
-	torso.CFrame = root.CFrame
-	local rootJoint = Instance.new("Motor6D")
-	rootJoint.Name = "RootJoint"
-	rootJoint.Part0 = root
-	rootJoint.Part1 = torso
-	rootJoint.C0 = CFrame.new()
-	rootJoint.C1 = CFrame.new()
-	rootJoint.Parent = root
-
-	local head = Instance.new("Part")
-	head.Name = "Head"
-	head.Size = Vector3.new(1.2, 1.2, 1.2)
-	head.Color = Color3.fromRGB(90, 100, 70)
-	head.Material = Enum.Material.SmoothPlastic
-	head.Massless = true
-	head.CanCollide = false
-	head.Parent = m
-	head.CFrame = root.CFrame * CFrame.new(0, 1.5, 0)
-	local neck = Instance.new("Motor6D")
-	neck.Name = "Neck"
-	neck.Part0 = torso
-	neck.Part1 = head
-	neck.C0 = CFrame.new(0, 1, 0)
-	neck.C1 = CFrame.new(0, -0.5, 0)
-	neck.Parent = torso
-
-	local hum = Instance.new("Humanoid")
-	hum.DisplayName = "Zombie"
-	hum.RigType = Enum.HumanoidRigType.R6
-	hum.MaxHealth = 80
-	hum.Health = 80
+	local at = CFrame.new(start.X, y, start.Z)
+	local variant = ZombieLook.pick()
+	local scale = 0.95 + math.random() * 0.15
+	local m, hum, root, joints = ZombieLook.build(parent, at, variant, scale)
+	m:AddTag(Config.Tags.Zombie)
 	hum.WalkSpeed = Config.Zombie.WalkSpeed
-	hum.JumpPower = 0
-	hum.JumpHeight = 0
-	hum.HipHeight = 2
-	hum.AutoRotate = true
-	hum.RequiresNeck = false
-	pcall(function()
-		hum.AutomaticScalingEnabled = false
-	end)
-	hum.Parent = m
-	m.PrimaryPart = root
+	hum.DisplayName = "Zombie"
 	task.defer(function()
 		if root.Parent then
 			pcall(function()
@@ -174,14 +116,21 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 		GroanAt = 0,
 		State = "idle",
 		DesiredMove = Vector3.zero,
+		Joints = joints,
+		AnimT = math.random() * 10,
 	}
 	m:SetAttribute("ZE_AI", "idle")
+	m:SetAttribute("ZE_Variant", variant.Name)
 	hum.Died:Connect(function()
 		zombie.Alive = false
-		root.Color = Color3.fromRGB(40, 40, 38)
-		hum.WalkSpeed = 0
 		hum:Move(Vector3.zero)
 		setState(zombie, "dead")
+		ZombieLook.ragdoll(m, joints)
+		task.delay(6, function()
+			if m.Parent then
+				m:Destroy()
+			end
+		end)
 	end)
 	return zombie
 end
@@ -397,9 +346,9 @@ function ZombieService.armRaid()
 		end
 	end
 	running = true
-	print("[ZE] zombies armed:", #pack, "parent=workspace.ZE_Runtime (unscaled)")
+	print("[ZE] zombies armed:", #pack, "parent=workspace.ZE_Runtime (R15 looks, unscaled)")
 	local hb: RBXScriptConnection? = nil
-	hb = RunService.Heartbeat:Connect(function()
+	hb = RunService.Heartbeat:Connect(function(dt: number)
 		if not running then
 			if hb then
 				hb:Disconnect()
@@ -409,6 +358,9 @@ function ZombieService.armRaid()
 		for _, z in pack do
 			if z.Alive and z.Humanoid.Health > 0 then
 				z.Humanoid:Move(z.DesiredMove)
+				z.AnimT += dt
+				local moving = z.DesiredMove.Magnitude > 0.15 and z.State ~= "sleep"
+				ZombieLook.animate(z.Joints, z.AnimT, moving, z.Humanoid.WalkSpeed / 16)
 			end
 		end
 	end)

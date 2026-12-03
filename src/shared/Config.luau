@@ -63,6 +63,25 @@ local Config = {
 		Restart = 20,
 		Fov = 80,
 	},
+	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
+	Audio = {
+		LobbyMusic = 1840163823, -- The Haunted Piano (APMOfficial, 80s)
+		LobbyMusicFallbacks = { 9039374338, 9042437001 }, -- Dark Piano; Reflection (sombre solo piano)
+		LobbyMusicVolume = 0.3,
+		LobbyMusicFade = 1.6,
+	},
+	Stance = {
+		CrouchSpeed = 8,
+		ProneSpeed = 3.5,
+		CrouchCameraY = -1.15,
+		ProneCameraY = -2.35,
+		CrouchHipMul = 0.55,
+		ProneHipMul = 0.22,
+		CrouchSpreadMul = 0.7,
+		ProneSpreadMul = 0.45,
+		StandClearance = 5.5,
+		CrouchClearance = 3.2,
+	},
 	Shop = {},
 	Save = {
 		StoreName = "ZE_ProfileV1",
