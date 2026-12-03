@@ -71,6 +71,14 @@ local Config = {
 		Restart = 20,
 		Fov = 80,
 	},
+	Weapons = {
+		SwapSeconds = 0.5, -- holster + draw; no firing or reloading until it ends
+		WheelCooldown = 0.12,
+	},
+	Corpse = {
+		SearchDistance = 9, -- authored studs; server check when searching a corpse
+		SearchSeconds = 0.5,
+	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {
 		LobbyMusic = 1840163823, -- The Haunted Piano (APMOfficial, 80s)
@@ -110,7 +118,7 @@ local Config = {
 		Loot = "ZE_Loot", -- client -> server: Take | Close ; server -> client Open/State
 		Open = "ZE_Open", -- server -> client: which station UI to open
 		Combat = "ZE_Combat", -- M3: fire requests / hit confirmations / Fx
-		RaidInv = "ZE_RaidInv", -- in-raid inventory: Open | Move | Drop | Use
+		RaidInv = "ZE_RaidInv", -- in-raid inventory: Open | Move | Slot | Drop | Use | UseSlot | Take
 	},
 	Tags = {
 		Stash = "ZE_Stash",

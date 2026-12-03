@@ -82,14 +82,17 @@ local function wirePrompt(part: BasePart)
 		then "Body bag"
 		elseif kind == "Zombie" then "Body"
 		else kind
-	Util.prompt(
+	-- Corpses skip the client line-of-sight test (their own limbs would block it); the
+	-- server still checks distance in canAccess.
+	local prompt = Util.prompt(
 		part,
 		label,
 		"Search",
 		Config.Loot.SearchHold,
 		Config.world(Config.Loot.MaxDistance),
-		true
+		kind ~= "Zombie"
 	)
+	prompt.Enabled = true
 	Util.billboard(part, string.upper(label), Vector3.new(0, 2.2, 0))
 end
 
@@ -225,6 +228,9 @@ end
 local function canAccess(player: Player, part: BasePart): boolean
 	if not Util.playerNear(player, part, Config.world(Config.Loot.MaxDistance + 1)) then
 		return false
+	end
+	if kindOf(part) == "Zombie" then
+		return true
 	end
 	local vol = interiorVolume(part)
 	local root = Util.getRoot(player)
@@ -452,7 +458,7 @@ local function take(player: Player, instId: any)
 	end
 	RaidService.advanceQuest(player, "Loot")
 	if box.Kind == "Zombie" and #box.Items == 0 then
-		box.Part:SetAttribute("ZE_LootDone", true)
+		box.Part:SetAttribute("ZE_LootDone", true) -- emptied by hand: tidy up soon
 	end
 	pushOpen(player, box, member)
 end
@@ -484,8 +490,15 @@ function LootService.start()
 					openAt[player] = inst
 					RaidService.advanceQuest(player, "Loot")
 					if box.Kind == "Zombie" and #box.Items == 0 then
-						inst:SetAttribute("ZE_LootDone", true)
+						RaidService.tell(player, "Nothing found")
 					end
+					print(
+						("[ZE] %s searched a %s (%d item(s))"):format(
+							player.Name,
+							box.Kind,
+							#box.Items
+						)
+					)
 					pushOpen(player, box, member)
 				end)
 			end

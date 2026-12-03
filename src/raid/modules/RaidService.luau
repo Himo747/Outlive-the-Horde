@@ -7,6 +7,7 @@ local TeleportService = game:GetService("TeleportService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Grid = require(ReplicatedStorage.Shared.Grid)
+local LobbyReturn = require(ReplicatedStorage.Shared.LobbyReturn)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local RaidOutcome = require(ReplicatedStorage.Shared.RaidOutcome)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
@@ -206,7 +207,17 @@ local function applyOutcome(profile: ProfileSchema.Profile, member: Member, kind
 	profile.StashRevision += 1
 end
 
+local beforeCommit: ((Member, RaidOutcome.Kind) -> ())? = nil
+
+function RaidService.setBeforeCommit(fn: (Member, RaidOutcome.Kind) -> ())
+	beforeCommit = fn
+end
+
 local function openAndCommit(member: Member, kind: RaidOutcome.Kind)
+	local pre = beforeCommit
+	if pre then
+		pre(member, kind)
+	end
 	local h = hooks
 	if h and not member.Sandbox then
 		local profile = h.getProfile(member.Player)
@@ -233,28 +244,91 @@ local function openAndCommit(member: Member, kind: RaidOutcome.Kind)
 	SaveService.commit(session, session.Data, true)
 end
 
-local function returnToLobby(player: Player)
-	player:SetAttribute("ZE_InRaid", false)
-	local r = raid
-	if r and r.InPlace then
-		local character = player.Character
-		local hum = character and character:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health <= 0 then
-			player.CharacterAdded:Once(function()
-				task.defer(function()
-					pivot(player, lobbyCf())
-				end)
-			end)
-		else
-			pivot(player, lobbyCf())
-		end
+local function waitAppearance(player: Player, timeout: number)
+	local started = os.clock()
+	while player.Parent and not player:HasAppearanceLoaded() and os.clock() - started < timeout do
+		task.wait(0.1)
+	end
+end
+
+-- Stand the character on the lobby floor with every raid-time physics state cleared.
+local function placeInLobby(player: Player)
+	local character = player.Character
+	local hum = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not (character and hum and root and root:IsA("BasePart")) or hum.Health <= 0 then
 		return
 	end
-	if Config.PlaceIds.Lobby ~= 0 and not RunService:IsStudio() then
+	root.Anchored = false
+	hum.PlatformStand = false
+	hum.Sit = false
+	local target = lobbyCf()
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { character }
+	local hit =
+		workspace:Raycast(target.Position + Vector3.new(0, 3, 0), Vector3.new(0, -60, 0), params)
+	local cf = target
+	if hit then
+		local y = LobbyReturn.rootHeight(hit.Position.Y, hum.HipHeight, root.Size.Y) + 0.15
+		cf = CFrame.new(target.Position.X, y, target.Position.Z) * target.Rotation
+	end
+	character:PivotTo(cf)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+	print(
+		("[ZE] returned %s to lobby at %s (hip %.2f)"):format(
+			player.Name,
+			tostring(cf.Position),
+			hum.HipHeight
+		)
+	)
+end
+
+-- Dead: load a brand-new character at the lobby SpawnLocation (not a pivot of the engine's
+-- half-built respawn), wait for the avatar to finish, then settle it on the floor.
+local function respawnInLobby(player: Player)
+	local spawnLocation = workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+	if spawnLocation then
+		player.RespawnLocation = spawnLocation
+	end
+	local ok, err = pcall(function()
+		player:LoadCharacterAsync()
+	end)
+	if not ok then
+		warn("[ZE] LoadCharacterAsync failed:", err)
+	end
+	if player.Parent then
+		waitAppearance(player, 6)
+		placeInLobby(player)
+	end
+end
+
+local function returnToLobby(player: Player)
+	player:SetAttribute("ZE_InRaid", false)
+	player:SetAttribute("ZE_Stance", "Stand")
+	local r = raid
+	local character = player.Character
+	local hum = character and character:FindFirstChildOfClass("Humanoid")
+	local plan = LobbyReturn.plan({
+		InPlace = r ~= nil and r.InPlace,
+		Studio = RunService:IsStudio(),
+		LobbyPlaceKnown = Config.PlaceIds.Lobby ~= 0,
+		Dead = hum == nil or hum.Health <= 0,
+	})
+	if plan == "Teleport" then
 		local options = Instance.new("TeleportOptions")
-		pcall(function()
+		local ok = pcall(function()
 			TeleportService:TeleportAsync(Config.PlaceIds.Lobby, { player }, options)
 		end)
+		if not ok then
+			task.spawn(respawnInLobby, player)
+		end
+	elseif plan == "Respawn" then
+		task.spawn(respawnInLobby, player)
+	else
+		placeInLobby(player)
 	end
 end
 

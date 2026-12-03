@@ -261,7 +261,8 @@ local COL_CELL = Color3.fromRGB(42, 44, 50)
 local gridFrame: ScrollingFrame
 local sideFrame: Frame
 local dragLayer: Frame
-local dragging: { Entry: Grid.Entry, R: number, Offset: Vector2 }? = nil
+local dragging: { Entry: Grid.Entry, R: number, Offset: Vector2, From: string? }? = nil
+local slotTiles: { [string]: GuiObject } = {}
 
 local function clear(parent: Instance)
 	for _, c in parent:GetChildren() do
@@ -384,6 +385,7 @@ end
 
 local function paintSide()
 	clear(sideFrame)
+	slotTiles = {}
 	local p = profile
 	if not p then
 		return
@@ -445,38 +447,79 @@ local function paintSide()
 	elseif openKind == "Bench" then
 		label(
 			sideFrame,
-			"LOADOUT  ·  right-click a stash item to equip it",
+			"LOADOUT  ·  drag stash items onto a slot (or right-click). Click a slot to unequip.",
 			UDim2.new(1, -8, 0, 36),
 			UDim2.fromOffset(4, 0),
 			Color3.fromRGB(220, 220, 200),
 			13
 		)
-		local function slotButton(slot: string, order: number)
+		-- Real equipment slots: Head, Chest, Backpack, two guns, 4 ammo, 4 meds/food.
+		local layout: { { any } } = {
+			{ "Head", 0, 0, 96 },
+			{ "Chest", 100, 0, 96 },
+			{ "Backpack", 200, 0, 96 },
+			{ "Primary", 0, 66, 146 },
+			{ "Secondary", 150, 66, 146 },
+			{ "Ammo1", 0, 132, 71 },
+			{ "Ammo2", 75, 132, 71 },
+			{ "Ammo3", 150, 132, 71 },
+			{ "Ammo4", 225, 132, 71 },
+			{ "Med1", 0, 198, 71 },
+			{ "Med2", 75, 198, 71 },
+			{ "Med3", 150, 198, 71 },
+			{ "Med4", 225, 198, 71 },
+		}
+		for _, row in layout do
+			local slot: string = row[1]
 			local instId = (p.Loadout :: any)[slot] :: string?
-			local caption = slot .. ": empty"
+			local entry: Grid.Entry? = nil
 			if instId then
 				for _, e in p.Gear do
 					if e.InstId == instId then
-						local def = Items.get(e.DefId)
-						caption = slot .. ": " .. (if def then def.Name else e.DefId)
+						entry = e
 					end
 				end
 			end
-			local b = button(
-				sideFrame,
-				caption,
-				if instId then Color3.fromRGB(60, 80, 70) else Color3.fromRGB(50, 52, 58),
-				UDim2.new(1, -8, 0, 36)
+			local def = if entry then Items.get(entry.DefId) else nil
+			local tile = Instance.new("TextButton")
+			tile.AutoButtonColor = false
+			tile.Position = UDim2.fromOffset(4 + row[2], 40 + row[3])
+			tile.Size = UDim2.fromOffset(row[4], 62)
+			tile.Font = Enum.Font.GothamMedium
+			tile.TextSize = 12
+			tile.TextWrapped = true
+			tile.TextColor3 = Color3.new(1, 1, 1)
+			if def and entry then
+				tile.Text = if entry.Count > 1 then `{def.Name}\n×{entry.Count}` else def.Name
+				tile.BackgroundColor3 = rgb(def.Color)
+			else
+				tile.Text = ""
+				tile.BackgroundColor3 = Color3.fromRGB(34, 36, 42)
+			end
+			round(tile, 5)
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Color3.fromRGB(100, 102, 110)
+			stroke.Parent = tile
+			tile.Parent = sideFrame
+			slotTiles[slot] = tile
+			label(
+				tile,
+				string.upper((string.gsub(slot, "%d", ""))),
+				UDim2.new(1, -4, 0, 12),
+				UDim2.fromOffset(4, 1),
+				Color3.fromRGB(200, 200, 185),
+				9
 			)
-			b.Position = UDim2.fromOffset(4, 36 + (order - 1) * 42)
-			b.Activated:Connect(function()
+			tile.MouseButton1Down:Connect(function()
+				if entry then
+					dragging = { Entry = entry, R = 0, Offset = Vector2.zero, From = slot }
+				end
+			end)
+			tile.Activated:Connect(function()
 				if instId then
 					Remotes.get(Config.Remotes.Loadout):FireServer("Unequip", slot)
 				end
 			end)
-		end
-		for i, slot in ProfileSchema.slotNames() do
-			slotButton(slot, i)
 		end
 		local insure = button(
 			sideFrame,
@@ -642,9 +685,39 @@ UserInputService.InputEnded:Connect(function(input)
 	local loc = UserInputService:GetMouseLocation()
 	-- Convert to gridFrame space
 	local inset = game:GetService("GuiService"):GetGuiInset()
+	if openKind == "Bench" then
+		local mouse = Vector2.new(loc.X - inset.X, loc.Y - inset.Y)
+		for slotName, tile in slotTiles do
+			local pos, size = tile.AbsolutePosition, tile.AbsoluteSize
+			if
+				tile.Parent
+				and mouse.X >= pos.X
+				and mouse.X <= pos.X + size.X
+				and mouse.Y >= pos.Y
+				and mouse.Y <= pos.Y + size.Y
+			then
+				if held.From then
+					if held.From ~= slotName then
+						Remotes.get(Config.Remotes.Loadout):FireServer("Slot", held.From, slotName)
+					end
+				else
+					Remotes.get(Config.Remotes.Loadout)
+						:FireServer("Equip", held.Entry.InstId, slotName)
+				end
+				return
+			end
+		end
+	end
 	local abs = gridFrame.AbsolutePosition
 	local scroll = Vector2.new(gridFrame.CanvasPosition.X, gridFrame.CanvasPosition.Y)
 	local x, y = cellAt(loc.X - inset.X, loc.Y - inset.Y + scroll.Y, Vector2.new(abs.X, abs.Y))
+	if held.From then
+		-- Dragged out of a slot onto the stash grid: take it off.
+		if x ~= nil and y ~= nil then
+			Remotes.get(Config.Remotes.Loadout):FireServer("Unequip", held.From)
+		end
+		return
+	end
 	if x ~= nil and y ~= nil then
 		-- If the target cell belongs to a same-def stack, try stacking.
 		local target: Grid.Entry? = nil

@@ -4,6 +4,7 @@ local Items = {}
 
 export type Slot =
 	"Backpack"
+	| "Head"
 	| "Armor"
 	| "Clothing"
 	| "Primary"
@@ -45,6 +46,8 @@ export type Def = {
 
 Items.Order = {
 	"SchoolBag",
+	"Ushanka",
+	"Helmet",
 	"QuiltedJacket",
 	"FlakVest",
 	"Makarov",
@@ -73,6 +76,32 @@ Items.Defs = {
 		InnerW = 4,
 		InnerH = 5,
 		Insure = 400,
+	},
+	Ushanka = {
+		Id = "Ushanka",
+		Name = "Ushanka",
+		W = 2,
+		H = 2,
+		StackMax = 1,
+		Slot = "Head",
+		Buy = 900,
+		Sell = 250,
+		Desc = "Fur hat. Warm, and it looks the part.",
+		Color = { 110, 90, 70 },
+		Insure = 100,
+	},
+	Helmet = {
+		Id = "Helmet",
+		Name = "SSh-68 helmet",
+		W = 2,
+		H = 2,
+		StackMax = 1,
+		Slot = "Head",
+		Buy = 6000,
+		Sell = 2000,
+		Desc = "Steel helmet. Takes the edge off headshots.",
+		Color = { 70, 78, 60 },
+		Insure = 700,
 	},
 	QuiltedJacket = {
 		Id = "QuiltedJacket",
@@ -242,11 +271,13 @@ Items.Defs = {
 		W = 1,
 		H = 1,
 		StackMax = 3,
-		Slot = "None",
+		Slot = "Meds",
 		Buy = 150,
 		Sell = 40,
-		Desc = "Fills the pocket. Sells for nearly nothing, but cheap to buy.",
+		Desc = "Food. Eat it from a meds slot to heal a little.",
 		Color = { 160, 120, 70 },
+		Heal = 10,
+		HealSeconds = 2,
 		Insure = 0,
 	},
 	AntiqueWatch = {

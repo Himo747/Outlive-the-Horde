@@ -3,17 +3,25 @@
 local Grid = require(script.Parent.Grid)
 local Items = require(script.Parent.Items)
 local Quests = require(script.Parent.Quests)
+local Slots = require(script.Parent.Slots)
+local RaidOutcome = require(script.Parent.RaidOutcome)
 
 local ProfileSchema = {}
 
 export type Loadout = {
 	Backpack: string?,
-	Armor: string?,
-	Clothing: string?,
+	Head: string?,
+	Chest: string?,
 	Primary: string?,
 	Secondary: string?,
-	Ammo: string?,
-	Meds: string?,
+	Ammo1: string?,
+	Ammo2: string?,
+	Ammo3: string?,
+	Ammo4: string?,
+	Med1: string?,
+	Med2: string?,
+	Med3: string?,
+	Med4: string?,
 }
 
 export type Profile = {
@@ -30,13 +38,11 @@ export type Profile = {
 	PendingInsurance: { RaidId: string }?,
 }
 
-ProfileSchema.CURRENT = 1
+ProfileSchema.CURRENT = 2
 ProfileSchema.STASH_W = 10
 ProfileSchema.STASH_H = 18
 ProfileSchema.STARTING_CASH = 5000
 ProfileSchema.MAX_CASH = 1e9
-
-local SLOT_NAMES = { "Backpack", "Armor", "Clothing", "Primary", "Secondary", "Ammo", "Meds" }
 
 local function inst(
 	id: string,
@@ -50,15 +56,7 @@ local function inst(
 end
 
 function ProfileSchema.emptyLoadout(): Loadout
-	return {
-		Backpack = nil,
-		Armor = nil,
-		Clothing = nil,
-		Primary = nil,
-		Secondary = nil,
-		Ammo = nil,
-		Meds = nil,
-	}
+	return Slots.empty() :: any
 end
 
 function ProfileSchema.default(): Profile
@@ -168,19 +166,38 @@ function ProfileSchema.sanitize(raw: any): Profile
 		end
 	end
 	if type(raw.Loadout) == "table" then
-		local function inGear(id: string): boolean
-			for _, e in out.Gear do
-				if e.InstId == id then
-					return true
-				end
-			end
-			return false
+		-- v1 -> v2: Armor/Clothing/Ammo/Meds became Chest/Ammo1/Med1 (see Slots.migrate).
+		local migrated, orphans = Slots.migrate(raw.Loadout)
+		local gearById: { [string]: Grid.Entry } = {}
+		for _, e in out.Gear do
+			gearById[e.InstId] = e
 		end
-		for _, slot in SLOT_NAMES do
-			local id = raw.Loadout[slot]
-			if type(id) == "string" and inGear(id) then
+		local used: { [string]: boolean } = {}
+		for _, slot in Slots.Names do
+			local id = migrated[slot]
+			local e = if id then gearById[id] else nil
+			if id and e and not used[id] and Slots.accepts(slot, Items.get(e.DefId)) then
 				(out.Loadout :: any)[slot] = id
+				used[id] = true
+			elseif id then
+				table.insert(orphans, id)
 			end
+		end
+	end
+	-- Anything in Gear that no slot points at goes back to the stash (or mail).
+	do
+		local keep: { Grid.Entry } = {}
+		local back: { Grid.Entry } = {}
+		for _, e in out.Gear do
+			if Slots.slotOf(out.Loadout :: any, e.InstId) then
+				table.insert(keep, e)
+			else
+				table.insert(back, e)
+			end
+		end
+		if #back > 0 then
+			out.Gear = keep
+			out.Mail = RaidOutcome.deposit(out.Stash, out.Mail, back)
 		end
 	end
 	if type(raw.Quests) == "table" then
@@ -264,7 +281,7 @@ function ProfileSchema.sanitize(raw: any): Profile
 end
 
 function ProfileSchema.slotNames(): { string }
-	return SLOT_NAMES
+	return Slots.Names
 end
 
 return table.freeze(ProfileSchema)

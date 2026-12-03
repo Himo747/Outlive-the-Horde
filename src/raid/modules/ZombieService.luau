@@ -129,12 +129,36 @@ local function buildOne(parent: Instance, x: number, z: number): Zombie?
 		zombie.DiedAt = os.clock()
 		hum:Move(Vector3.zero)
 		setState(zombie, "dead")
-		ZombieLook.ragdoll(m, joints)
-		local search = m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso") or root
-		if search and search:IsA("BasePart") then
-			search:SetAttribute("LootKind", "Zombie")
-			search:AddTag(Config.Tags.Loot)
+		-- Searchable corpse first (before anything that could throw): a dedicated invisible
+		-- anchored point that is not part of the tumbling ragdoll, so the prompt can never be
+		-- hidden by the corpse's own parts, destroyed with a joint, or fall through the floor.
+		local point = Instance.new("Part")
+		point.Name = "SearchPoint"
+		point.Size = Vector3.new(2, 2, 2)
+		point.Transparency = 1
+		point.Anchored = true
+		point.CanCollide = false
+		point.CanQuery = false
+		point.CanTouch = false
+		point.CFrame = CFrame.new(root.Position)
+		point:SetAttribute("LootKind", "Zombie")
+		point.Parent = m
+		point:AddTag(Config.Tags.Loot)
+		print(("[ZE] zombie corpse searchable at %s"):format(tostring(point.Position)))
+		local ok, err = pcall(function()
+			ZombieLook.ragdoll(m, joints)
+			return true
+		end)
+		if not ok then
+			warn("[ZE] ragdoll failed:", err)
 		end
+		-- Re-centre on the torso once the body has settled.
+		task.delay(1.5, function()
+			local torso = m:FindFirstChild("UpperTorso") or m:FindFirstChild("Torso")
+			if point.Parent and torso and torso:IsA("BasePart") then
+				point.CFrame = CFrame.new(torso.Position)
+			end
+		end)
 	end)
 	return zombie
 end
@@ -259,9 +283,7 @@ local function tick(dt: number)
 	for _, z in pack do
 		if not z.Alive or z.Humanoid.Health <= 0 then
 			if z.Model and z.Model.Parent and z.DiedAt > 0 then
-				local search = z.Model:FindFirstChild("UpperTorso")
-					or z.Model:FindFirstChild("Torso")
-					or z.Root
+				local search = z.Model:FindFirstChild("SearchPoint")
 				local done = search and search:GetAttribute("ZE_LootDone") == true
 				local life = if done then 8 else Config.Loot.CorpseSeconds
 				if now - z.DiedAt >= life then

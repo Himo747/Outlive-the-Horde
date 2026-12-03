@@ -7,8 +7,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
 local Config = require(ReplicatedStorage.Shared.Config)
+local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local Slots = require(ReplicatedStorage.Shared.Slots)
 local Stance = require(ReplicatedStorage.Shared.Stance)
 local Util = require(ReplicatedStorage.Shared.Util)
 local ZombieHit = require(ReplicatedStorage.Shared.ZombieHit)
@@ -25,9 +27,10 @@ type GunState = {
 	Reserve: number,
 	ReloadingUntil: number,
 	LastFire: number,
+	Virtual: boolean, -- sandbox-only gun with its own reserve
 }
 
-type Kit = { Active: string, Guns: { [string]: GunState } }
+type Kit = { Active: string, Guns: { [string]: GunState }, SwapUntil: number }
 
 type SnapPart = { X: number, Y: number, Z: number, SX: number, SY: number, SZ: number }
 type Snap = { At: number, Players: { [number]: { Head: SnapPart, Body: SnapPart } } }
@@ -86,28 +89,55 @@ local function snapAt(when: number): Snap?
 	return best
 end
 
-local function reserveFor(gear: { any }, caliber: string): number
-	local n = 0
-	for _, e in gear do
-		local def = Items.get(e.DefId)
-		if def and def.Caliber == caliber and def.Slot == "Ammo" then
-			n += e.Count
+local function slotDef(member: RaidService.Member, slot: string): Items.Def?
+	local id = (member.Loadout :: any)[slot]
+	if not id then
+		return nil
+	end
+	for _, e in member.Gear do
+		if e.InstId == id then
+			return Items.get(e.DefId)
 		end
 	end
-	return n
+	return nil
 end
 
 local function hasArmor(member: RaidService.Member): boolean
-	if not member.Loadout.Armor then
-		return false
-	end
-	for _, e in member.Gear do
-		if e.InstId == member.Loadout.Armor then
-			local def = Items.get(e.DefId)
-			return def ~= nil and def.Slot == "Armor"
+	local def = slotDef(member, "Chest")
+	return def ~= nil and def.Slot == "Armor"
+end
+
+local function hasHelmet(member: RaidService.Member): boolean
+	local def = slotDef(member, "Head")
+	return def ~= nil and def.Id == "Helmet"
+end
+
+local gearListener: ((Player) -> ())? = nil
+
+function CombatService.setGearListener(fn: (Player) -> ())
+	gearListener = fn
+end
+
+local function refreshReserve(member: RaidService.Member, kit: Kit)
+	for _, gun in kit.Guns do
+		if not gun.Virtual then
+			local def = Items.get(gun.DefId)
+			if def and def.Caliber then
+				gun.Reserve = Slots.reserve(member.Gear, member.Loadout :: any, def.Caliber)
+			end
 		end
 	end
-	return false
+end
+
+local function setGun(kit: Kit, slot: string, gun: GunState?)
+	(kit.Guns :: any)[slot] = gun
+end
+
+local function gunSummary(gun: GunState?): any
+	if not gun then
+		return nil
+	end
+	return { DefId = gun.DefId, InMag = gun.InMag, Reserve = gun.Reserve }
 end
 
 local function push(player: Player)
@@ -116,30 +146,132 @@ local function push(player: Player)
 		return
 	end
 	local gun = kit.Guns[kit.Active]
+	local now = serverNow()
 	Remotes.get(Config.Remotes.Combat):FireClient(player, "State", {
 		Slot = kit.Active,
 		DefId = if gun then gun.DefId else nil,
 		InMag = if gun then gun.InMag else 0,
 		Reserve = if gun then gun.Reserve else 0,
-		Reloading = if gun then gun.ReloadingUntil > serverNow() else false,
+		Reloading = if gun then gun.ReloadingUntil > now else false,
+		Swap = math.max(0, kit.SwapUntil - now),
+		Guns = {
+			Primary = gunSummary(kit.Guns.Primary),
+			Secondary = gunSummary(kit.Guns.Secondary),
+		},
 	})
 end
 
-local function makeGun(slot: string, instId: string, defId: string, reserve: number): GunState?
+-- Load a gun: the first magazine comes out of the ammo slots (the rest stays as reserve).
+local function makeGun(
+	member: RaidService.Member,
+	slot: string,
+	instId: string,
+	defId: string
+): GunState?
 	local def = Items.get(defId)
-	if not def or not def.MagSize then
+	if not def or not def.MagSize or not def.Caliber then
 		return nil
 	end
-	local mag = math.min(def.MagSize, reserve)
+	local mag = Slots.draw(member.Gear, member.Loadout :: any, def.Caliber, def.MagSize)
 	return {
 		Slot = slot,
 		InstId = instId,
 		DefId = defId,
 		InMag = mag,
-		Reserve = reserve - mag,
+		Reserve = Slots.reserve(member.Gear, member.Loadout :: any, def.Caliber),
 		ReloadingUntil = 0,
 		LastFire = 0,
+		Virtual = false,
 	}
+end
+
+local function virtualGun(): GunState?
+	local def = Items.get("Makarov")
+	if not def or not def.MagSize then
+		return nil
+	end
+	return {
+		Slot = "Secondary",
+		InstId = "sandbox_pm",
+		DefId = "Makarov",
+		InMag = def.MagSize,
+		Reserve = 64,
+		ReloadingUntil = 0,
+		LastFire = 0,
+		Virtual = true,
+	}
+end
+
+local function gearEntry(member: RaidService.Member, instId: string): Grid.Entry?
+	for _, e in member.Gear do
+		if e.InstId == instId then
+			return e
+		end
+	end
+	return nil
+end
+
+-- Rounds in a mag go back into the ammo slots when a gun leaves its slot or you extract.
+local function returnMag(member: RaidService.Member, gun: GunState)
+	if gun.Virtual or gun.InMag <= 0 then
+		return
+	end
+	local def = Items.get(gun.DefId)
+	if def and def.Caliber then
+		Slots.refund(member.Gear, member.Loadout :: any, def.Caliber, gun.InMag)
+	end
+	gun.InMag = 0
+end
+
+local function settleActive(kit: Kit)
+	if kit.Guns[kit.Active] then
+		return
+	end
+	if kit.Guns.Primary then
+		kit.Active = "Primary"
+	elseif kit.Guns.Secondary then
+		kit.Active = "Secondary"
+	end
+end
+
+-- Re-sync guns with the loadout after the inventory changed (drop, move, equip, pick up).
+-- Magazines and cooldowns of guns that stay put are kept (per-gun ammo state).
+function CombatService.refresh(player: Player)
+	local member = RaidService.getMember(player)
+	local kit = kits[player]
+	if not member or not kit then
+		return
+	end
+	local function realGun(slot: string): Grid.Entry?
+		local instId = (member.Loadout :: any)[slot] :: string?
+		local entry = if instId then gearEntry(member, instId) else nil
+		local def = if entry then Items.get(entry.DefId) else nil
+		return if def and def.MagSize and def.Caliber then entry else nil
+	end
+	local hasReal = realGun("Primary") ~= nil or realGun("Secondary") ~= nil
+	for _, slot in { "Primary", "Secondary" } do
+		local entry = realGun(slot)
+		local cur: GunState? = kit.Guns[slot]
+		if cur and cur.Virtual then
+			if hasReal then
+				setGun(kit, slot, nil)
+				cur = nil
+			end
+		elseif cur and (entry == nil or cur.InstId ~= entry.InstId) then
+			returnMag(member, cur)
+			setGun(kit, slot, nil)
+			cur = nil
+		end
+		if entry and cur == nil then
+			setGun(kit, slot, makeGun(member, slot, entry.InstId, entry.DefId))
+		end
+	end
+	if next(kit.Guns) == nil and member.Sandbox then
+		setGun(kit, "Secondary", virtualGun())
+	end
+	settleActive(kit)
+	refreshReserve(member, kit)
+	push(player)
 end
 
 function CombatService.equip(player: Player)
@@ -147,38 +279,14 @@ function CombatService.equip(player: Player)
 	if not member then
 		return
 	end
-	local kit: Kit = { Active = "Secondary", Guns = {} }
-	local function consider(slot: string, instId: string?)
-		if not instId then
-			return
-		end
-		for _, e in member.Gear do
-			if e.InstId == instId then
-				local def = Items.get(e.DefId)
-				if def and def.MagSize and def.Caliber then
-					local gun = makeGun(slot, instId, e.DefId, reserveFor(member.Gear, def.Caliber))
-					if gun then
-						kit.Guns[slot] = gun
-					end
-				end
-			end
-		end
-	end
-	consider("Primary", member.Loadout.Primary)
-	consider("Secondary", member.Loadout.Secondary)
+	local kit: Kit = { Active = "Secondary", Guns = {}, SwapUntil = 0 }
+	kits[player] = kit
+	CombatService.refresh(player)
 	-- Sandbox (or a raid with no gun): give a virtual Makarov so the range is usable.
 	if next(kit.Guns) == nil then
-		local gun = makeGun("Secondary", "sandbox_pm", "Makarov", 64)
-		if gun then
-			kit.Guns.Secondary = gun
-		end
+		setGun(kit, "Secondary", virtualGun())
 	end
-	if kit.Guns.Primary then
-		kit.Active = "Primary"
-	elseif kit.Guns.Secondary then
-		kit.Active = "Secondary"
-	end
-	kits[player] = kit
+	settleActive(kit)
 	push(player)
 end
 
@@ -299,25 +407,29 @@ local function applyStance(player: Player, raw: unknown)
 	if not char then
 		return
 	end
+	local prevChar = char:GetAttribute("ZE_Stance")
 	char:SetAttribute("ZE_Stance", nextStance)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if not hum then
 		return
 	end
+	-- The rest values are only trustworthy while standing (a fresh or standing character
+	-- reads its real hip height, including any appearance scaling). Re-measure then.
+	local wasStanding = prevChar == nil or prevChar == "Stand"
 	local restHip = hum.HipHeight
 	local storedHip = char:GetAttribute("ZE_RestHip")
-	if type(storedHip) == "number" then
-		restHip = storedHip
-	else
+	if wasStanding or type(storedHip) ~= "number" then
 		char:SetAttribute("ZE_RestHip", restHip)
+	else
+		restHip = storedHip
 	end
 	hum.HipHeight = Stance.hipHeight(nextStance, restHip, stanceCfg(player))
 	local restJump = hum.JumpHeight
 	local storedJump = char:GetAttribute("ZE_RestJump")
-	if type(storedJump) == "number" then
-		restJump = storedJump
-	else
+	if wasStanding or type(storedJump) ~= "number" then
 		char:SetAttribute("ZE_RestJump", restJump)
+	else
+		restJump = storedJump
 	end
 	if nextStance == "Stand" then
 		hum.JumpHeight = restJump
@@ -380,7 +492,7 @@ local function fire(player: Player, payload: any)
 		return
 	end
 	local now = serverNow()
-	if gun.ReloadingUntil > now then
+	if gun.ReloadingUntil > now or kit.SwapUntil > now then
 		return
 	end
 	local def = Items.get(gun.DefId)
@@ -515,6 +627,9 @@ local function fire(player: Player, payload: any)
 				isHead = hit.Kind == "Head"
 				damage = def.Damage * (if isHead then (def.HeadMul or 2) else 1)
 				damage *= CombatMath.armorMul(hasArmor(other), hit.Kind)
+				if isHead and hasHelmet(other) then
+					damage *= 0.8
+				end
 				damage = math.max(1, math.floor(damage + 0.5))
 				local hum = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
 				if hum then
@@ -602,7 +717,7 @@ local function reload(player: Player)
 		return
 	end
 	local now = serverNow()
-	if gun.ReloadingUntil > now then
+	if gun.ReloadingUntil > now or kit.SwapUntil > now then
 		return
 	end
 	if gun.InMag >= def.MagSize or gun.Reserve <= 0 then
@@ -629,10 +744,23 @@ local function reload(player: Player)
 		end
 		local need = def.MagSize - gun.InMag
 		local take = math.min(need, gun.Reserve)
+		local member = RaidService.getMember(player)
+		if gun.Virtual then
+			gun.Reserve -= take
+		elseif member and def.Caliber then
+			-- Rounds come out of the ammo slots so the inventory shows what you really have.
+			take = Slots.draw(member.Gear, member.Loadout :: any, def.Caliber, take)
+		end
 		gun.InMag += take
-		gun.Reserve -= take
 		gun.ReloadingUntil = 0
+		if member then
+			refreshReserve(member, kit)
+		end
 		push(player)
+		local listener = gearListener
+		if listener then
+			listener(player)
+		end
 	end)
 end
 
@@ -653,9 +781,11 @@ local function selectSlot(player: Player, slot: any)
 	if not kit or type(slot) ~= "string" then
 		return
 	end
-	if kit.Guns[slot] then
-		cancelReload(player)
+	local now = serverNow()
+	if kit.Guns[slot] and slot ~= kit.Active and kit.SwapUntil <= now then
+		cancelReload(player) -- swapping cancels a reload in progress
 		kit.Active = slot
+		kit.SwapUntil = now + Config.Weapons.SwapSeconds
 		push(player)
 	end
 end
@@ -666,6 +796,14 @@ function CombatService.start()
 	end
 	hooked = true
 	Remotes.get(Config.Remotes.Combat)
+	RaidService.setBeforeCommit(function(member, kind)
+		local kit = kits[member.Player]
+		if kit and kind == "Extract" then
+			for _, gun in kit.Guns do
+				returnMag(member, gun)
+			end
+		end
+	end)
 	Remotes.get(Config.Remotes.Combat).OnServerEvent
 		:Connect(function(player: Player, action: unknown, a: unknown)
 			if action == "Fire" then
@@ -687,10 +825,18 @@ function CombatService.start()
 		capWalkspeeds()
 	end)
 	local function hookPlayer(player: Player)
+		-- Leaving a raid (extract/death) always stands you back up in the lobby.
+		player:GetAttributeChangedSignal("ZE_InRaid"):Connect(function()
+			if player:GetAttribute("ZE_InRaid") ~= true then
+				applyStance(player, "Stand")
+			end
+		end)
 		player.CharacterAdded:Connect(function(char)
+			-- A new body always starts standing (stance must not leak across deaths).
+			player:SetAttribute("ZE_Stance", "Stand")
 			task.defer(function()
 				if player.Character == char then
-					applyStance(player, player:GetAttribute("ZE_Stance") or "Stand")
+					applyStance(player, "Stand")
 				end
 			end)
 		end)

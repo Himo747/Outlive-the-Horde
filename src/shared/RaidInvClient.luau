@@ -84,13 +84,13 @@ function RaidInvClient.start()
 	frame.BackgroundTransparency = 0.08
 	frame.AnchorPoint = Vector2.new(0.5, 0.5)
 	frame.Position = UDim2.fromScale(0.5, 0.52)
-	frame.Size = UDim2.fromOffset(620, 400)
+	frame.Size = UDim2.fromOffset(720, 400)
 	frame.Parent = gui
 	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
 
 	label(
 		frame,
-		"GEAR  /  PACK",
+		"CHARACTER  /  PACK",
 		UDim2.new(1, -100, 0, 28),
 		UDim2.fromOffset(16, 10),
 		Color3.fromRGB(220, 200, 120),
@@ -102,19 +102,19 @@ function RaidInvClient.start()
 	local slots = Instance.new("Frame")
 	slots.BackgroundTransparency = 1
 	slots.Position = UDim2.fromOffset(12, 48)
-	slots.Size = UDim2.new(0.42, -16, 1, -60)
+	slots.Size = UDim2.fromOffset(300, 270)
 	slots.Parent = frame
 
 	local gridHold = Instance.new("Frame")
 	gridHold.BackgroundColor3 = Color3.fromRGB(16, 18, 20)
-	gridHold.Position = UDim2.new(0.42, 4, 0, 48)
-	gridHold.Size = UDim2.new(0.58, -16, 1, -100)
+	gridHold.Position = UDim2.fromOffset(324, 48)
+	gridHold.Size = UDim2.new(1, -336, 1, -100)
 	gridHold.Parent = frame
 	Instance.new("UICorner", gridHold).CornerRadius = UDim.new(0, 6)
 
 	local hint = label(
 		frame,
-		"Click a pack item to pick it up, click a cell to place. Use / Drop below.",
+		"Click an item, then a slot or pack cell to move it. Use / Drop below. 3-6 use meds.",
 		UDim2.new(1, -24, 0, 18),
 		UDim2.new(0, 12, 1, -44),
 		Color3.fromRGB(160, 160, 150),
@@ -249,46 +249,104 @@ function RaidInvClient.start()
 		end
 		local loadout = state.Loadout or {}
 		local gear = state.Gear or {}
-		local function nameOf(instId: any): string
+		local function entryOf(instId: any): any
 			if type(instId) ~= "string" then
-				return "—"
+				return nil
 			end
 			for _, e in gear do
 				if e.InstId == instId then
-					local def = Items.get(e.DefId)
-					local n = if def then def.Name else e.DefId
-					if e.Count and e.Count > 1 then
-						return `{n}  ×{e.Count}`
-					end
-					return n
+					return e
 				end
 			end
-			return "—"
+			return nil
 		end
-		local names = {
-			{ "Primary", loadout.Primary },
-			{ "Secondary", loadout.Secondary },
-			{ "Armor", loadout.Armor },
-			{ "Backpack", loadout.Backpack },
-			{ "Ammo", loadout.Ammo },
-			{ "Meds", loadout.Meds },
+		-- name, x, y, width
+		local layout: { { any } } = {
+			{ "Head", 0, 0, 96 },
+			{ "Chest", 100, 0, 96 },
+			{ "Backpack", 200, 0, 96 },
+			{ "Primary", 0, 66, 146 },
+			{ "Secondary", 150, 66, 146 },
+			{ "Ammo1", 0, 132, 71 },
+			{ "Ammo2", 75, 132, 71 },
+			{ "Ammo3", 150, 132, 71 },
+			{ "Ammo4", 225, 132, 71 },
+			{ "Med1", 0, 198, 71 },
+			{ "Med2", 75, 198, 71 },
+			{ "Med3", 150, 198, 71 },
+			{ "Med4", 225, 198, 71 },
 		}
-		for i, row in names do
-			label(
-				slots,
-				row[1] .. "   " .. nameOf(row[2]),
-				UDim2.new(1, 0, 0, 28),
-				UDim2.fromOffset(0, (i - 1) * 32),
-				Color3.fromRGB(210, 210, 200),
-				15
+		local medKeys = { Med1 = "3", Med2 = "4", Med3 = "5", Med4 = "6" }
+		for _, row in layout do
+			local slotName: string = row[1]
+			local instId = loadout[slotName]
+			local e = entryOf(instId)
+			local def = if e then Items.get(e.DefId) else nil
+			local tile = Instance.new("TextButton")
+			tile.AutoButtonColor = false
+			tile.Position = UDim2.fromOffset(row[2], row[3])
+			tile.Size = UDim2.fromOffset(row[4], 62)
+			tile.Font = Enum.Font.GothamMedium
+			tile.TextSize = 11
+			tile.TextWrapped = true
+			tile.TextColor3 = Color3.fromRGB(235, 235, 225)
+			local caption = if def
+				then (if e.Count > 1 then `{def.Name}\n×{e.Count}` else def.Name)
+				else ""
+			tile.Text = caption
+			if def then
+				tile.BackgroundColor3 = Color3.fromRGB(def.Color[1], def.Color[2], def.Color[3])
+			else
+				tile.BackgroundColor3 = Color3.fromRGB(34, 36, 42)
+			end
+			if instId ~= nil and instId == selected then
+				tile.BackgroundColor3 = Color3.fromRGB(180, 160, 80)
+			end
+			Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 5)
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Color3.fromRGB(90, 92, 100)
+			stroke.Thickness = 1
+			stroke.Parent = tile
+			tile.Parent = slots
+			local tag = label(
+				tile,
+				string.upper((string.gsub(slotName, "%d", "")))
+					.. (if medKeys[slotName] then "  [" .. medKeys[slotName] .. "]" else ""),
+				UDim2.new(1, -4, 0, 12),
+				UDim2.fromOffset(4, 1),
+				Color3.fromRGB(190, 190, 175),
+				9
 			)
+			tag.TextTransparency = 0.15
+			tag.ZIndex = 3
+			tile.Activated:Connect(function()
+				if selected and selected ~= instId then
+					Remotes.get(Config.Remotes.RaidInv)
+						:FireServer("Slot", { InstId = selected, Slot = slotName })
+					selected = nil
+				elseif instId then
+					selected = instId :: string
+					hint.Text = (if def then def.Name else "Item")
+						.. (
+							if def and def.Slot == "Meds"
+								then "  —  Use med, or Drop. Right-click uses it."
+								else "  —  click a slot or pack cell to move, or Drop"
+						)
+					paint()
+				end
+			end)
+			tile.MouseButton2Click:Connect(function()
+				if instId and medKeys[slotName] then
+					Remotes.get(Config.Remotes.RaidInv):FireServer("UseSlot", slotName)
+				end
+			end)
 		end
 		if state.Healing then
 			label(
 				slots,
 				"Healing…",
 				UDim2.new(1, 0, 0, 22),
-				UDim2.fromOffset(0, 200),
+				UDim2.fromOffset(0, 268),
 				Color3.fromRGB(120, 200, 130),
 				14
 			)
@@ -362,9 +420,74 @@ function RaidInvClient.start()
 		end
 	end)
 
+	-- Meds HUD: slots 3-6 use the med in that slot (server validates and runs the heal timer).
+	local medGui = Instance.new("ScreenGui")
+	medGui.Name = "ZE_MedHud"
+	medGui.ResetOnSpawn = false
+	medGui.IgnoreGuiInset = true
+	medGui.DisplayOrder = 30
+	medGui.Parent = player:WaitForChild("PlayerGui")
+	local medText = Instance.new("TextLabel")
+	medText.BackgroundColor3 = Color3.fromRGB(20, 22, 26)
+	medText.BackgroundTransparency = 0.3
+	medText.Font = Enum.Font.GothamMedium
+	medText.TextSize = 14
+	medText.TextColor3 = Color3.fromRGB(215, 225, 215)
+	medText.TextXAlignment = Enum.TextXAlignment.Left
+	medText.AnchorPoint = Vector2.new(0, 1)
+	medText.Position = UDim2.new(0, 20, 1, -24)
+	medText.Size = UDim2.fromOffset(300, 74)
+	medText.Visible = false
+	medText.Parent = medGui
+	Instance.new("UICorner", medText).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIPadding", medText).PaddingLeft = UDim.new(0, 10)
+	local MED_SLOTS = { "Med1", "Med2", "Med3", "Med4" }
+	local function refreshMeds()
+		if not inRaidNow() then
+			medText.Visible = false
+			return
+		end
+		local loadout = state.Loadout or {}
+		local lines = {}
+		for i, slotName in MED_SLOTS do
+			local id = loadout[slotName]
+			local text = "—"
+			for _, e in state.Gear or {} do
+				if e.InstId == id then
+					local def = Items.get(e.DefId)
+					text = (if def then def.Name else "?")
+						.. (if e.Count > 1 then ` ×{e.Count}` else "")
+				end
+			end
+			table.insert(lines, `{i + 2}  {text}`)
+		end
+		medText.Text = `MEDS / FOOD{if state.Healing then "  (using…)" else ""}\n{table.concat(
+			lines,
+			"   ",
+			1,
+			2
+		)}\n{table.concat(lines, "   ", 3, 4)}`
+		medText.Visible = true
+	end
+	local medKeyOf: { [Enum.KeyCode]: string } = {
+		[Enum.KeyCode.Three] = "Med1",
+		[Enum.KeyCode.Four] = "Med2",
+		[Enum.KeyCode.Five] = "Med3",
+		[Enum.KeyCode.Six] = "Med4",
+	}
+	UserInputService.InputBegan:Connect(function(input, _sunk)
+		local slotName = medKeyOf[input.KeyCode]
+		if not slotName or not inRaidNow() or InputUtil.typing() then
+			return
+		end
+		DebugHud.noteInput("Use " .. slotName)
+		Remotes.get(Config.Remotes.RaidInv):FireServer("UseSlot", slotName)
+	end)
+
 	Remotes.get(Config.Remotes.RaidInv).OnClientEvent:Connect(function(kind: unknown, payload: any)
 		if kind == "State" and type(payload) == "table" then
 			state = payload
+			refreshMeds()
 			if open then
 				paint()
 			end
@@ -375,6 +498,7 @@ function RaidInvClient.start()
 		if not inRaidNow() and open then
 			hide()
 		end
+		refreshMeds()
 	end)
 end
 

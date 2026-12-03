@@ -47,8 +47,18 @@ function CombatClient.start()
 	local ads = false
 	local recoil = 0
 	local inRaid = false
-	local state =
-		{ Slot = "Secondary", DefId = nil :: string?, InMag = 0, Reserve = 0, Reloading = false }
+	local state: any = {
+		Slot = "Secondary",
+		DefId = nil :: string?,
+		InMag = 0,
+		Reserve = 0,
+		Reloading = false,
+		Guns = {},
+	}
+	local swapUntil = 0 -- os.clock() until the draw finishes (no fire/reload meanwhile)
+	local swapClock = 0
+	local swapDur = 0
+	local lastWheel = 0
 	local fireHeld = false
 	local lastLocalFire = 0
 	local sprintHeld = false
@@ -77,11 +87,12 @@ function CombatClient.start()
 		TextXAlignment = Enum.TextXAlignment.Right,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.new(1, -20, 1, -24),
-		Size = UDim2.fromOffset(280, 44),
+		Size = UDim2.fromOffset(340, 64),
 		Visible = false,
 		Text = "",
 	}) :: TextLabel
 	Instance.new("UICorner", ammo).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIPadding", ammo).PaddingRight = UDim.new(0, 10)
 
 	local hitmark = bind(gui, "TextLabel", {
 		BackgroundTransparency = 1,
@@ -250,7 +261,16 @@ function CombatClient.start()
 		local def = Items.get(state.DefId :: string)
 		local name = if def then def.Name else (state.DefId or "—")
 		local suffix = if state.Reloading then "  RELOAD" elseif ads then "  ADS" else ""
-		ammo.Text = `{name}   {state.InMag}/{state.Reserve}{suffix}`
+		local function tag(slotName: string, key: string): string
+			local g = (state.Guns :: any)[slotName]
+			local gdef = if type(g) == "table" and g.DefId then Items.get(g.DefId) else nil
+			local text = `{key} {if gdef then gdef.Name else "—"}`
+			return if state.Slot == slotName then `[{text}]` else text
+		end
+		ammo.Text = `{name}   {state.InMag}/{state.Reserve}{suffix}\n{tag("Primary", "1")}   {tag(
+			"Secondary",
+			"2"
+		)}`
 	end
 
 	local function attachView()
@@ -305,9 +325,14 @@ function CombatClient.start()
 		return (gun.CFrame * CFrame.new(0, 0, -gun.Size.Z / 2)).Position
 	end
 
+	local function swapping(): boolean
+		return os.clock() < swapUntil
+	end
+
 	local function fireOnce()
 		if
 			not inRaidNow()
+			or swapping()
 			or state.Reloading
 			or not state.DefId
 			or MouseLock.isFree()
@@ -416,7 +441,7 @@ function CombatClient.start()
 	local secondaryAction = action(ctx, "Secondary", Enum.KeyCode.Two)
 	local sprintAction = action(ctx, "Sprint", Enum.KeyCode.LeftShift)
 	local function requestReload(source: string)
-		if not inRaidNow() or state.Reloading or sprinting or MouseLock.isFree() then
+		if not inRaidNow() or state.Reloading or sprinting or swapping() or MouseLock.isFree() then
 			return
 		end
 		if InputUtil.typing() then
@@ -459,11 +484,49 @@ function CombatClient.start()
 	reloadAction.Pressed:Connect(function()
 		requestReload("IAS")
 	end)
+	-- 1 = primary, 2 = secondary, mouse wheel cycles. Ignored while any menu is open.
+	local function requestSelect(slotName: string, source: string)
+		if not inRaidNow() or MouseLock.isFree() or InputUtil.typing() or swapping() then
+			return
+		end
+		if slotName == state.Slot then
+			return
+		end
+		if (state.Guns :: any)[slotName] == nil then
+			flash("NO GUN IN THAT SLOT", Color3.fromRGB(220, 200, 120))
+			return
+		end
+		DebugHud.noteInput("Weapon " .. source .. " -> " .. slotName)
+		swapDur = Config.Weapons.SwapSeconds
+		swapUntil = os.clock() + swapDur
+		swapClock = 0
+		state.Reloading = false
+		ads = false
+		Remotes.get(Config.Remotes.Combat):FireServer("Select", slotName)
+	end
+	local function cycleWeapon(source: string)
+		local other = if state.Slot == "Primary" then "Secondary" else "Primary"
+		requestSelect(other, source)
+	end
 	primaryAction.Pressed:Connect(function()
-		Remotes.get(Config.Remotes.Combat):FireServer("Select", "Primary")
+		requestSelect("Primary", "IAS 1")
 	end)
 	secondaryAction.Pressed:Connect(function()
-		Remotes.get(Config.Remotes.Combat):FireServer("Select", "Secondary")
+		requestSelect("Secondary", "IAS 2")
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseWheel then
+			return
+		end
+		local t = os.clock()
+		if t - lastWheel < Config.Weapons.WheelCooldown then
+			return
+		end
+		if math.abs(input.Position.Z) < 0.5 then
+			return
+		end
+		lastWheel = t
+		cycleWeapon("wheel")
 	end)
 	sprintAction.Pressed:Connect(function()
 		sprintHeld = true
@@ -503,9 +566,9 @@ function CombatClient.start()
 		elseif input.KeyCode == Enum.KeyCode.R then
 			requestReload("UIS")
 		elseif input.KeyCode == Enum.KeyCode.One then
-			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Primary")
+			requestSelect("Primary", "UIS 1")
 		elseif input.KeyCode == Enum.KeyCode.Two then
-			Remotes.get(Config.Remotes.Combat):FireServer("Select", "Secondary")
+			requestSelect("Secondary", "UIS 2")
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
@@ -626,6 +689,14 @@ function CombatClient.start()
 			local kick = CFrame.Angles(math.rad(recoil * 2), 0, 0)
 			local reloadOff = CFrame.identity
 			local magOff = CFrame.new(0, -0.22, 0.15)
+			if swapping() and swapDur > 0 then
+				-- Holster then draw: the gun dips out of view and comes back up.
+				swapClock += dt
+				local st = math.clamp(swapClock / swapDur, 0, 1)
+				local dip = math.sin(st * math.pi)
+				reloadOff = CFrame.new(0, -1.1 * dip, 0.25 * dip)
+					* CFrame.Angles(math.rad(-40 * dip), 0, 0)
+			end
 			if state.Reloading and reloadDur > 0 then
 				reloadClock += dt
 				local t = math.clamp(reloadClock / reloadDur, 0, 1)
@@ -657,6 +728,15 @@ function CombatClient.start()
 				then payload.Reserve
 				else state.Reserve
 			state.Reloading = payload.Reloading == true
+			state.Guns = if type(payload.Guns) == "table" then payload.Guns else {}
+			if type(payload.Swap) == "number" and payload.Swap > 0.05 then
+				-- Server-confirmed draw (also covers a swap forced by dropping a gun).
+				swapDur = Config.Weapons.SwapSeconds
+				swapUntil = math.max(swapUntil, os.clock() + payload.Swap)
+				if swapClock >= swapDur then
+					swapClock = 0
+				end
+			end
 			if state.Reloading then
 				predictedReloadUntil = 0
 			end
@@ -690,11 +770,24 @@ function CombatClient.start()
 	end)
 
 	player:GetAttributeChangedSignal("ZE_InRaid"):Connect(function()
+		if not inRaidNow() then
+			stance = "Stand"
+			sprinting = false
+			ads = false
+			player:SetAttribute("ZE_Stance", "Stand")
+			local char = player.Character
+			if char then
+				poseCharacter(char, "Stand")
+			end
+		end
 		refreshAmmo()
 		attachView()
 	end)
 	player.CharacterAdded:Connect(function(newChar)
 		waistBase = nil
+		stance = "Stand"
+		sprinting = false
+		player:SetAttribute("ZE_Stance", "Stand")
 		task.defer(function()
 			if player.Character == newChar then
 				poseCharacter(newChar, stance)

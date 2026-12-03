@@ -13,6 +13,7 @@ local Config = require(ReplicatedStorage.Shared.Config)
 local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local RaidOutcome = require(ReplicatedStorage.Shared.RaidOutcome)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local Slots = require(ReplicatedStorage.Shared.Slots)
 local Util = require(ReplicatedStorage.Shared.Util)
 local LobbyService = require(script.Parent.LobbyService)
 local Notify = require(script.Parent.Notify)
@@ -98,7 +99,7 @@ local function recover(player: Player, profile: ProfileSchema.Profile)
 		-- Teleport never started (or we already restored). Put the loadout back.
 		if rec then
 			profile.Gear = SessionStore.cloneGear(rec.Gear)
-			profile.Loadout = rec.Loadout
+			profile.Loadout = (Slots.migrate(rec.Loadout)) :: any
 			if rec.PaidInsurance > 0 then
 				profile.Cash += rec.PaidInsurance
 			end
@@ -153,15 +154,10 @@ local function launch(players: { Player })
 		if not profile then
 			continue
 		end
-		local loadout = {
-			Backpack = profile.Loadout.Backpack,
-			Armor = profile.Loadout.Armor,
-			Clothing = profile.Loadout.Clothing,
-			Primary = profile.Loadout.Primary,
-			Secondary = profile.Loadout.Secondary,
-			Ammo = profile.Loadout.Ammo,
-			Meds = profile.Loadout.Meds,
-		}
+		local loadout: ProfileSchema.Loadout = ProfileSchema.emptyLoadout()
+		for _, slot in Slots.Names do
+			(loadout :: any)[slot] = (profile.Loadout :: any)[slot]
+		end
 		local gear = SessionStore.cloneGear(profile.Gear)
 		local cost = RaidOutcome.insuranceCost(gear)
 		local insured: { string } = {}
@@ -216,6 +212,7 @@ local function launch(players: { Player })
 		RaidService.begin(players, { RaidId = raidId, InPlace = true, Records = records })
 		CombatService.armRaid()
 		LootService.armRaid()
+		InventoryService.armRaid()
 		InventoryService.start()
 		ZombieService.armRaid()
 		launched = false

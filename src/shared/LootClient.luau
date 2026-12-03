@@ -191,7 +191,7 @@ function LootClient.start()
 		else
 			label(
 				left,
-				"Empty.",
+				if payload.Kind == "Zombie" then "Nothing found." else "Empty.",
 				UDim2.new(1, -8, 0, 24),
 				UDim2.fromOffset(4, 4),
 				Color3.fromRGB(160, 160, 160),

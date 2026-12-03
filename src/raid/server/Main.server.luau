@@ -63,6 +63,7 @@ local function startFromSession(raidId: string, players: { Player }): boolean
 	RaidService.begin(present, { RaidId = raidId, InPlace = false, Records = records })
 	CombatService.armRaid()
 	LootService.armRaid()
+	InventoryService.armRaid()
 	InventoryService.start()
 	ZombieService.armRaid()
 	return true
@@ -77,6 +78,7 @@ local function startSandbox()
 	RaidService.beginSandbox(Players:GetPlayers(), false)
 	CombatService.armRaid()
 	LootService.armRaid()
+	InventoryService.armRaid()
 	InventoryService.start()
 	ZombieService.armRaid()
 end

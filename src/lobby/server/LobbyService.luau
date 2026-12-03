@@ -13,6 +13,7 @@ local ProfileSchema = require(ReplicatedStorage.Shared.ProfileSchema)
 local Quests = require(ReplicatedStorage.Shared.Quests)
 local RaidOutcome = require(ReplicatedStorage.Shared.RaidOutcome)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
+local Slots = require(ReplicatedStorage.Shared.Slots)
 local Util = require(ReplicatedStorage.Shared.Util)
 local Notify = require(script.Parent.Notify)
 local ProfileService = require(script.Parent.ProfileService)
@@ -259,7 +260,7 @@ local function shopSell(player: Player, instId: any)
 	ProfileService.save(player, false)
 end
 
-local function equip(player: Player, instId: any)
+local function equip(player: Player, instId: any, slotArg: any)
 	if at[player] ~= "Bench" then
 		return
 	end
@@ -280,11 +281,23 @@ local function equip(player: Player, instId: any)
 		Notify.to(player, "You can't equip that")
 		return
 	end
-	local currentId = getSlot(profile, def.Slot)
+	-- Server-side slot-type validation: the client may only name a slot the item fits.
+	local slot: string? = nil
+	if slotArg == nil then
+		slot = Slots.pick(profile.Loadout :: any, def)
+	elseif Slots.isSlot(slotArg) and Slots.accepts(slotArg, def) then
+		slot = slotArg :: string
+	end
+	if not slot then
+		Notify.to(player, "That doesn't fit there")
+		ProfileService.push(player)
+		return
+	end
+	local currentId = getSlot(profile, slot)
 	Grid.remove(profile.Stash, instId)
 	if currentId then
 		local cur = removeGear(profile, currentId)
-		setSlot(profile, def.Slot, nil)
+		setSlot(profile, slot, nil)
 		if cur then
 			local other = Items.get(cur.DefId)
 			if not other then
@@ -293,7 +306,7 @@ local function equip(player: Player, instId: any)
 			local x, y, r = Grid.anyFit(profile.Stash, other, nil)
 			if x == nil or y == nil or r == nil then
 				table.insert(profile.Gear, cur)
-				setSlot(profile, def.Slot, currentId)
+				setSlot(profile, slot, currentId)
 				local bx, by, br = Grid.anyFit(profile.Stash, def, nil)
 				if bx and by and br then
 					e.X, e.Y, e.R = bx, by, br
@@ -308,7 +321,7 @@ local function equip(player: Player, instId: any)
 		end
 	end
 	table.insert(profile.Gear, e)
-	setSlot(profile, def.Slot, instId)
+	setSlot(profile, slot, instId)
 	Notify.to(player, "Equipped " .. def.Name)
 	ProfileService.push(player)
 end
@@ -317,7 +330,7 @@ local function unequip(player: Player, slot: any)
 	if at[player] ~= "Bench" then
 		return
 	end
-	if type(slot) ~= "string" then
+	if type(slot) ~= "string" or not Slots.isSlot(slot) then
 		return
 	end
 	local profile = ProfileService.get(player)
@@ -348,6 +361,43 @@ local function unequip(player: Player, slot: any)
 	e.X, e.Y, e.R = x, y, r
 	table.insert(profile.Stash.Items, e)
 	setSlot(profile, slot, nil)
+	ProfileService.push(player)
+end
+
+-- Drag one equipped item onto another slot (swaps when both items fit the other's slot).
+local function moveSlot(player: Player, from: any, to: any)
+	if at[player] ~= "Bench" or not Slots.isSlot(from) or not Slots.isSlot(to) or from == to then
+		return
+	end
+	local profile = ProfileService.get(player)
+	if not profile then
+		return
+	end
+	local fromId = getSlot(profile, from :: string)
+	local toId = getSlot(profile, to :: string)
+	if not fromId then
+		return
+	end
+	local function defIn(id: string?): Items.Def?
+		if not id then
+			return nil
+		end
+		for _, e in profile.Gear do
+			if e.InstId == id then
+				return Items.get(e.DefId)
+			end
+		end
+		return nil
+	end
+	local fromDef = defIn(fromId)
+	local toDef = defIn(toId)
+	if not Slots.accepts(to, fromDef) or (toDef ~= nil and not Slots.accepts(from, toDef)) then
+		Notify.to(player, "That doesn't fit there")
+		ProfileService.push(player)
+		return
+	end
+	setSlot(profile, to :: string, fromId)
+	setSlot(profile, from :: string, toId)
 	ProfileService.push(player)
 end
 
@@ -440,12 +490,14 @@ function LobbyService.start()
 			end
 		end)
 	Remotes.get(Config.Remotes.Loadout).OnServerEvent
-		:Connect(function(player: Player, action: unknown, arg: unknown)
+		:Connect(function(player: Player, action: unknown, arg: unknown, arg2: unknown)
 			if not rate(player, 0.15) then
 				return
 			end
 			if action == "Equip" then
-				equip(player, arg)
+				equip(player, arg, arg2)
+			elseif action == "Slot" then
+				moveSlot(player, arg, arg2)
 			elseif action == "Unequip" then
 				unequip(player, arg)
 			elseif action == "Confirm" then
@@ -462,6 +514,7 @@ function LobbyService.start()
 			end
 			if
 				action == "Equip"
+				or action == "Slot"
 				or action == "Unequip"
 				or action == "Confirm"
 				or action == "Insure"

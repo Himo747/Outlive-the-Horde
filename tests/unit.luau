@@ -55,9 +55,11 @@ end
 local Items = loadShared("Items")
 local Quests = loadShared("Quests")
 local Grid = loadShared("Grid")
-local ProfileSchema = loadShared("ProfileSchema")
-local RaidLayout = loadShared("RaidLayout")
+local Slots = loadShared("Slots")
 local RaidOutcome = loadShared("RaidOutcome")
+local ProfileSchema = loadShared("ProfileSchema")
+local LobbyReturn = loadShared("LobbyReturn")
+local RaidLayout = loadShared("RaidLayout")
 local CombatMath = loadShared("CombatMath")
 local Config = loadShared("Config")
 local ZombieBrain = loadShared("ZombieBrain")
@@ -213,6 +215,219 @@ do
 	check(
 		"profile: cash kept when whole",
 		withGear.Cash == 100 and withGear.Loadout.Secondary == "g1"
+	)
+end
+
+-- ── Equipment slots ──
+do
+	local function def(id: string)
+		return Items.get(id)
+	end
+	check("slots: helmet fits Head", Slots.accepts("Head", def("Helmet")))
+	check("slots: vest does not fit Head", not Slots.accepts("Head", def("FlakVest")))
+	check(
+		"slots: vest and jacket fit Chest",
+		Slots.accepts("Chest", def("FlakVest")) and Slots.accepts("Chest", def("QuiltedJacket"))
+	)
+	check("slots: pistol does not fit Primary", not Slots.accepts("Primary", def("Makarov")))
+	check(
+		"slots: rifle fits Primary only",
+		Slots.accepts("Primary", def("AKM")) and not Slots.accepts("Secondary", def("AKM"))
+	)
+	check(
+		"slots: ammo fits all four ammo slots",
+		Slots.accepts("Ammo1", def("Ammo9x18")) and Slots.accepts("Ammo4", def("Ammo762x39"))
+	)
+	check("slots: ammo does not fit a med slot", not Slots.accepts("Med1", def("Ammo9x18")))
+	check(
+		"slots: meds and food fit med slots",
+		Slots.accepts("Med4", def("Bandage")) and Slots.accepts("Med2", def("Bread"))
+	)
+	check("slots: loot-only item fits nothing", #Slots.candidates(def("AntiqueWatch")) == 0)
+	check(
+		"slots: unknown slot names rejected",
+		not Slots.isSlot("Hax")
+			and not Slots.isSlot(5)
+			and not Slots.accepts("Nope", def("Bandage"))
+	)
+	check(
+		"slots: 13 slots, 4 ammo, 4 meds",
+		#Slots.Names == 13 and #Slots.AmmoSlots == 4 and #Slots.MedSlots == 4
+	)
+	local lo: { [string]: any } = Slots.empty()
+	lo.Ammo1 = "a"
+	check("slots: pick prefers an empty matching slot", Slots.pick(lo, def("Ammo9x18")) == "Ammo2")
+	check(
+		"slots: slotOf finds an item",
+		Slots.slotOf(lo, "a") == "Ammo1" and Slots.slotOf(lo, "zz") == nil
+	)
+
+	-- ammo accounting across slots
+	local gear = {
+		{ InstId = "a1", DefId = "Ammo9x18", X = 0, Y = 0, R = 0, Count = 20 },
+		{ InstId = "a2", DefId = "Ammo9x18", X = 0, Y = 0, R = 0, Count = 10 },
+		{ InstId = "r1", DefId = "Ammo762x39", X = 0, Y = 0, R = 0, Count = 30 },
+	}
+	local slots: { [string]: any } = Slots.empty()
+	slots.Ammo1, slots.Ammo2, slots.Ammo3 = "a1", "a2", "r1"
+	check(
+		"slots: reserve sums only that caliber",
+		Slots.reserve(gear, slots, "9x18") == 30 and Slots.reserve(gear, slots, "762x39") == 30
+	)
+	local drew = Slots.draw(gear, slots, "9x18", 25)
+	check("slots: draw takes across stacks", drew == 25 and Slots.reserve(gear, slots, "9x18") == 5)
+	check("slots: emptied stack frees its slot", slots.Ammo1 == nil and #gear == 2)
+	check(
+		"slots: draw is capped by stock",
+		Slots.draw(gear, slots, "9x18", 50) == 5 and slots.Ammo2 == nil
+	)
+	gear[#gear + 1] = { InstId = "a3", DefId = "Ammo9x18", X = 0, Y = 0, R = 0, Count = 30 }
+	slots.Ammo4 = "a3"
+	check(
+		"slots: refund tops stacks to StackMax",
+		Slots.refund(gear, slots, "9x18", 5) == 3 and Slots.reserve(gear, slots, "9x18") == 32
+	)
+
+	-- legacy migration
+	local migrated, orphans = Slots.migrate({
+		Backpack = "b",
+		Armor = "flak",
+		Clothing = "coat",
+		Secondary = "pm",
+		Ammo = "am",
+		Meds = "med",
+	})
+	check("migrate: armor takes Chest", migrated.Chest == "flak")
+	check(
+		"migrate: clothing without a free Chest is orphaned",
+		#orphans == 1 and orphans[1] == "coat"
+	)
+	check(
+		"migrate: ammo and meds land in first slots",
+		migrated.Ammo1 == "am"
+			and migrated.Med1 == "med"
+			and migrated.Secondary == "pm"
+			and migrated.Backpack == "b"
+	)
+	local m2 = Slots.migrate({ Clothing = "coat" })
+	check("migrate: lone clothing goes to Chest", m2.Chest == "coat")
+
+	local legacy = ProfileSchema.sanitize({
+		SchemaVersion = 1,
+		Cash = 700,
+		Stash = { Items = {} },
+		Gear = {
+			{ InstId = "b", DefId = "SchoolBag", Count = 1 },
+			{ InstId = "flak", DefId = "FlakVest", Count = 1 },
+			{ InstId = "coat", DefId = "QuiltedJacket", Count = 1 },
+			{ InstId = "pm", DefId = "Makarov", Count = 1 },
+			{ InstId = "am", DefId = "Ammo9x18", Count = 32 },
+			{ InstId = "med", DefId = "Bandage", Count = 2 },
+		},
+		Loadout = {
+			Backpack = "b",
+			Armor = "flak",
+			Clothing = "coat",
+			Secondary = "pm",
+			Ammo = "am",
+			Meds = "med",
+		},
+	})
+	check(
+		"migrate: profile is bumped to the current schema",
+		legacy.SchemaVersion == ProfileSchema.CURRENT and ProfileSchema.CURRENT >= 2
+	)
+	check(
+		"migrate: legacy slots are carried over",
+		legacy.Loadout.Chest == "flak"
+			and legacy.Loadout.Ammo1 == "am"
+			and legacy.Loadout.Med1 == "med"
+			and legacy.Loadout.Secondary == "pm"
+	)
+	check("migrate: no equipped item is lost", #legacy.Gear == 5)
+	local sawCoat = false
+	for _, e in legacy.Stash.Items do
+		if e.InstId == "coat" then
+			sawCoat = true
+		end
+	end
+	check("migrate: the unslotted jacket returns to the stash", sawCoat)
+	local wrong = ProfileSchema.sanitize({
+		Stash = { Items = {} },
+		Gear = {
+			{ InstId = "flak", DefId = "FlakVest", Count = 1 },
+			{ InstId = "pm", DefId = "Makarov", Count = 1 },
+		},
+		Loadout = { Head = "flak", Primary = "pm" },
+	})
+	check(
+		"sanitize: wrong-type slot assignments are rejected",
+		wrong.Loadout.Head == nil and wrong.Loadout.Primary == nil and #wrong.Gear == 0
+	)
+	check("sanitize: rejected gear goes back to the stash", #wrong.Stash.Items == 2)
+	local twice = ProfileSchema.sanitize(ProfileSchema.sanitize({
+		Gear = { { InstId = "pm", DefId = "Makarov", Count = 1 } },
+		Loadout = { Secondary = "pm" },
+	}))
+	check(
+		"sanitize: idempotent on current data",
+		twice.Loadout.Secondary == "pm" and #twice.Gear == 1
+	)
+
+	-- insurance and death loss cover every slotted item
+	local all = {
+		{ InstId = "h", DefId = "Helmet", X = 0, Y = 0, R = 0, Count = 1 },
+		{ InstId = "g", DefId = "AKM", X = 0, Y = 0, R = 0, Count = 1 },
+		{ InstId = "m", DefId = "Medkit", X = 0, Y = 0, R = 0, Count = 2 },
+	}
+	check(
+		"slots: insurance premium counts slotted gear",
+		RaidOutcome.insuranceCost(all) == Items.get("Helmet").Insure + Items.get("AKM").Insure
+	)
+	local died = RaidOutcome.resolve(all, { "h", "g" }, { "g" }, "Death")
+	check(
+		"slots: death returns only insured, unlooted slot items",
+		#died.Returned == 1 and died.Returned[1].InstId == "h" and #died.Lost == 2
+	)
+	check(
+		"slots: extract keeps every slot item",
+		#RaidOutcome.resolve(all, {}, {}, "Extract").Returned == 3
+	)
+end
+
+-- ── Lobby return ──
+do
+	check(
+		"return: dead in-place raid respawns",
+		LobbyReturn.plan({ InPlace = true, Studio = true, LobbyPlaceKnown = false, Dead = true })
+			== "Respawn"
+	)
+	check(
+		"return: extract in-place just places",
+		LobbyReturn.plan({ InPlace = true, Studio = true, LobbyPlaceKnown = false, Dead = false })
+			== "Place"
+	)
+	check(
+		"return: published raid server teleports (dead or alive)",
+		LobbyReturn.plan({ InPlace = false, Studio = false, LobbyPlaceKnown = true, Dead = true })
+				== "Teleport"
+			and LobbyReturn.plan({
+					InPlace = false,
+					Studio = false,
+					LobbyPlaceKnown = true,
+					Dead = false,
+				})
+				== "Teleport"
+	)
+	check(
+		"return: Studio never teleports",
+		LobbyReturn.plan({ InPlace = false, Studio = true, LobbyPlaceKnown = true, Dead = true })
+			== "Respawn"
+	)
+	check("return: root rests on the floor", LobbyReturn.rootHeight(10, 2, 2) == 13)
+	check(
+		"weapons: swap takes time",
+		Config.Weapons.SwapSeconds > 0 and Config.Weapons.WheelCooldown > 0
 	)
 end
 
