@@ -1,0 +1,250 @@
+--!strict
+-- Pure foliage placement (unit-tested): zones, exclusion, Poisson-disk sampling,
+-- and a deterministic seed. The server module raycasts these points onto the ground.
+local RaidLayout = require(script.Parent.RaidLayout)
+
+local FoliagePlan = {}
+
+export type Vec = { X: number, Z: number }
+export type Rect = { X0: number, X1: number, Z0: number, Z1: number }
+export type Box = { X: number, Z: number, SX: number, SZ: number, Yaw: number }
+export type Blockers = { Rects: { Rect }, Boxes: { Box } }
+
+-- Four woodland quadrants around the cross roads (authored studs, raid origin).
+FoliagePlan.RaidZones = {
+	{ X0 = -210, X1 = -18, Z0 = -210, Z1 = -18 },
+	{ X0 = 18, X1 = 210, Z0 = -210, Z1 = -18 },
+	{ X0 = -210, X1 = -18, Z0 = 18, Z1 = 210 },
+	{ X0 = 18, X1 = 210, Z0 = 18, Z1 = 210 },
+} :: { Rect }
+
+-- Open courtyard between the panel blocks (authored studs, lobby origin).
+FoliagePlan.LobbyZones = {
+	{ X0 = -50, X1 = 50, Z0 = -45, Z1 = 50 },
+} :: { Rect }
+
+function FoliagePlan.hash(s: string): number
+	-- 32-bit mix that stays inside exact integer range (2^53).
+	local h = 2166136261
+	for i = 1, #s do
+		h = (h + string.byte(s, i)) % 4294967296
+		h = (h * 16777619) % 4294967296
+	end
+	h = h % 2147483647
+	if h == 0 then
+		h = 1
+	end
+	return h
+end
+
+-- Park-Miller LCG; returns values in (0, 1].
+function FoliagePlan.rng(seed: number): () -> number
+	local s = math.floor(math.abs(seed)) % 2147483647
+	if s == 0 then
+		s = 1
+	end
+	return function()
+		s = (s * 48271) % 2147483647
+		return s / 2147483647
+	end
+end
+
+function FoliagePlan.inRect(x: number, z: number, r: Rect): boolean
+	return x >= r.X0 and x <= r.X1 and z >= r.Z0 and z <= r.Z1
+end
+
+function FoliagePlan.inBox(x: number, z: number, b: Box, margin: number): boolean
+	local dx, dz = x - b.X, z - b.Z
+	local c, s = math.cos(-b.Yaw), math.sin(-b.Yaw)
+	local lx, lz = dx * c - dz * s, dx * s + dz * c
+	return math.abs(lx) <= b.SX / 2 + margin and math.abs(lz) <= b.SZ / 2 + margin
+end
+
+function FoliagePlan.blocked(x: number, z: number, blockers: Blockers): boolean
+	for _, r in blockers.Rects do
+		if FoliagePlan.inRect(x, z, r) then
+			return true
+		end
+	end
+	for _, b in blockers.Boxes do
+		if FoliagePlan.inBox(x, z, b, 0) then
+			return true
+		end
+	end
+	return false
+end
+
+local function inflate(x0: number, x1: number, z0: number, z1: number, m: number): Rect
+	return { X0 = x0 - m, X1 = x1 + m, Z0 = z0 - m, Z1 = z1 + m }
+end
+
+function FoliagePlan.raidBlockers(
+	marginRoad: number,
+	marginBuilding: number,
+	marginExtract: number,
+	marginSpawn: number
+): Blockers
+	-- Cross roads are 16 authored studs wide, centred on the origin axes.
+	local half = 8 + marginRoad
+	local size = RaidLayout.Size
+	local rects: { Rect } = {
+		inflate(size.X0, size.X1, -half, half, 0),
+		inflate(-half, half, size.Z0, size.Z1, 0),
+	}
+	local boxes: { Box } = {}
+	for _, h in RaidLayout.Houses do
+		table.insert(boxes, {
+			X = h.X,
+			Z = h.Z,
+			SX = h.SX + marginBuilding * 2,
+			SZ = h.SZ + marginBuilding * 2,
+			Yaw = h.Yaw,
+		})
+	end
+	for _, ex in RaidLayout.Extracts do
+		table.insert(boxes, {
+			X = ex.X,
+			Z = ex.Z,
+			SX = ex.SX + marginExtract * 2,
+			SZ = ex.SZ + marginExtract * 2,
+			Yaw = 0,
+		})
+	end
+	for _, s in RaidLayout.Spawns do
+		local pad = marginSpawn * 2
+		table.insert(boxes, { X = s.X, Z = s.Z, SX = pad, SZ = pad, Yaw = 0 })
+	end
+	return { Rects = rects, Boxes = boxes }
+end
+
+function FoliagePlan.lobbyBlockers(marginBuilding: number, marginPad: number): Blockers
+	-- Panel blocks: yaw 0 means SX along X; yaw pi/2 swaps the footprint on the ground.
+	local blocks: { Box } = {
+		{ X = 0, Z = -62, SX = 90, SZ = 18, Yaw = 0 },
+		{ X = 10, Z = 70, SX = 70, SZ = 16, Yaw = 0 },
+		{ X = -70, Z = 0, SX = 70, SZ = 16, Yaw = math.pi / 2 },
+		{ X = 72, Z = 8, SX = 60, SZ = 16, Yaw = math.pi / 2 },
+	}
+	local pads: { Box } = {
+		{ X = -22, Z = -6, SX = 8, SZ = 6, Yaw = 0 }, -- stash
+		{ X = 22, Z = -8, SX = 8, SZ = 6, Yaw = 0 }, -- kiosk
+		{ X = -22, Z = 16, SX = 8, SZ = 3.2, Yaw = 0 }, -- bench
+		{ X = 24, Z = 28, SX = 18, SZ = 18, Yaw = 0 }, -- queue pad
+		{ X = 0, Z = 6, SX = 8, SZ = 8, Yaw = 0 }, -- spawn
+		{ X = 0, Z = 40, SX = 12, SZ = 4, Yaw = 0 }, -- playground frame
+	}
+	local boxes: { Box } = {}
+	for _, b in blocks do
+		table.insert(boxes, {
+			X = b.X,
+			Z = b.Z,
+			SX = b.SX + marginBuilding * 2,
+			SZ = b.SZ + marginBuilding * 2,
+			Yaw = b.Yaw,
+		})
+	end
+	for _, b in pads do
+		table.insert(boxes, {
+			X = b.X,
+			Z = b.Z,
+			SX = b.SX + marginPad * 2,
+			SZ = b.SZ + marginPad * 2,
+			Yaw = b.Yaw,
+		})
+	end
+	return { Rects = {}, Boxes = boxes }
+end
+
+local function area(r: Rect): number
+	local w, d = r.X1 - r.X0, r.Z1 - r.Z0
+	if w <= 0 or d <= 0 then
+		return 0
+	end
+	return w * d
+end
+
+local function inZones(x: number, z: number, zones: { Rect }): boolean
+	for _, r in zones do
+		if FoliagePlan.inRect(x, z, r) then
+			return true
+		end
+	end
+	return false
+end
+
+-- Poisson-disk (dart throwing with a grid). Returns up to `budget` points.
+function FoliagePlan.sample(
+	zones: { Rect },
+	blockers: Blockers,
+	minDist: number,
+	budget: number,
+	rand: () -> number
+): { Vec }
+	local out: { Vec } = {}
+	if budget <= 0 or minDist <= 0 or #zones == 0 then
+		return out
+	end
+	local weights = {}
+	local total = 0
+	for i, r in zones do
+		local a = area(r)
+		weights[i] = a
+		total += a
+	end
+	if total <= 0 then
+		return out
+	end
+	local cell = minDist / math.sqrt(2)
+	local grid: { [string]: { Vec } } = {}
+	local function key(x: number, z: number): string
+		return `{math.floor(x / cell)},{math.floor(z / cell)}`
+	end
+	local function farEnough(x: number, z: number): boolean
+		local gx, gz = math.floor(x / cell), math.floor(z / cell)
+		for ix = gx - 2, gx + 2 do
+			for iz = gz - 2, gz + 2 do
+				local bucket = grid[`{ix},{iz}`]
+				if bucket then
+					for _, p in bucket do
+						local dx, dz = p.X - x, p.Z - z
+						if dx * dx + dz * dz < minDist * minDist then
+							return false
+						end
+					end
+				end
+			end
+		end
+		return true
+	end
+	local attempts = 0
+	local maxAttempts = math.max(budget * 40, 80)
+	while #out < budget and attempts < maxAttempts do
+		attempts += 1
+		local pick = rand() * total
+		local zone = zones[1]
+		local acc = 0
+		for i, r in zones do
+			acc += weights[i]
+			if pick <= acc then
+				zone = r
+				break
+			end
+		end
+		local x = zone.X0 + rand() * (zone.X1 - zone.X0)
+		local z = zone.Z0 + rand() * (zone.Z1 - zone.Z0)
+		if inZones(x, z, zones) and not FoliagePlan.blocked(x, z, blockers) and farEnough(x, z) then
+			local p = { X = x, Z = z }
+			table.insert(out, p)
+			local k = key(x, z)
+			local bucket = grid[k]
+			if bucket then
+				table.insert(bucket, p)
+			else
+				grid[k] = { p }
+			end
+		end
+	end
+	return out
+end
+
+return table.freeze(FoliagePlan)

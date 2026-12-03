@@ -60,6 +60,7 @@ local RaidOutcome = loadShared("RaidOutcome")
 local ProfileSchema = loadShared("ProfileSchema")
 local LobbyReturn = loadShared("LobbyReturn")
 local RaidLayout = loadShared("RaidLayout")
+local FoliagePlan = loadShared("FoliagePlan")
 local CombatMath = loadShared("CombatMath")
 local Config = loadShared("Config")
 local ZombieBrain = loadShared("ZombieBrain")
@@ -868,6 +869,144 @@ do
 			and Config.Audio.LobbyMusicFallbacks[2] == 9042437001
 	)
 	check("audio: lobby volume is low", Config.Audio.LobbyMusicVolume == 0.3)
+end
+
+-- ── Foliage placement ──
+do
+	local cfg = Config.Foliage
+	check(
+		"foliage: budgets are capped",
+		cfg.MaxTrees <= 120 and cfg.MaxBushes <= 80 and cfg.LobbyMaxTrees <= 24
+	)
+	check(
+		"foliage: scale ranges are sane",
+		cfg.TreeScaleMin < cfg.TreeScaleMax and cfg.BushScaleMin < 1 and cfg.TreeScaleMax <= 2
+	)
+	check("foliage: raid has four woodland zones", #FoliagePlan.RaidZones == 4)
+	local raidBlock = FoliagePlan.raidBlockers(
+		cfg.ExcludeRoad,
+		cfg.ExcludeBuilding,
+		cfg.ExcludeExtract,
+		cfg.ExcludeSpawn
+	)
+	check("foliage: road centre is excluded", FoliagePlan.blocked(0, 0, raidBlock))
+	check(
+		"foliage: extract pad is excluded",
+		FoliagePlan.blocked(RaidLayout.Extracts[1].X, RaidLayout.Extracts[1].Z, raidBlock)
+	)
+	check(
+		"foliage: house centre is excluded",
+		FoliagePlan.blocked(RaidLayout.Houses[1].X, RaidLayout.Houses[1].Z, raidBlock)
+	)
+	check(
+		"foliage: a spawn is excluded",
+		FoliagePlan.blocked(RaidLayout.Spawns[1].X, RaidLayout.Spawns[1].Z, raidBlock)
+	)
+	-- A corner of the SW quadrant, away from the dacha at (-60,-60) and the edge spawns.
+	check("foliage: a woodland corner is free", not FoliagePlan.blocked(-150, -80, raidBlock))
+	local lobbyBlock = FoliagePlan.lobbyBlockers(cfg.ExcludeBuilding, cfg.ExcludeLobbyPad)
+	check("foliage: lobby spawn is excluded", FoliagePlan.blocked(0, 6, lobbyBlock))
+	check("foliage: queue pad is excluded", FoliagePlan.blocked(24, 28, lobbyBlock))
+	check("foliage: west panel block is excluded", FoliagePlan.blocked(-70, 0, lobbyBlock))
+	check(
+		"foliage: open courtyard is free",
+		not FoliagePlan.blocked(-30, 30, lobbyBlock)
+			and not FoliagePlan.blocked(40, -22, lobbyBlock)
+	)
+
+	local rand = FoliagePlan.rng(FoliagePlan.hash("raid:test"))
+	local pts =
+		FoliagePlan.sample(FoliagePlan.RaidZones, raidBlock, cfg.TreeSpacing, cfg.MaxTrees, rand)
+	check(
+		"foliage: sample fills a good fraction of the budget",
+		#pts >= 20 and #pts <= cfg.MaxTrees
+	)
+	local minD = cfg.TreeSpacing * cfg.TreeSpacing
+	local spaced = true
+	local inZone = true
+	local clear = true
+	for i, a in pts do
+		if FoliagePlan.blocked(a.X, a.Z, raidBlock) then
+			clear = false
+		end
+		local found = false
+		for _, z in FoliagePlan.RaidZones do
+			if FoliagePlan.inRect(a.X, a.Z, z) then
+				found = true
+			end
+		end
+		if not found then
+			inZone = false
+		end
+		for j = i + 1, #pts do
+			local dx, dz = a.X - pts[j].X, a.Z - pts[j].Z
+			if dx * dx + dz * dz < minD then
+				spaced = false
+			end
+		end
+	end
+	check("foliage: poisson respects min spacing", spaced)
+	check("foliage: points stay in a zone and off blockers", inZone and clear)
+
+	local function xs(seed: string): { number }
+		local r = FoliagePlan.rng(FoliagePlan.hash(seed))
+		local list = FoliagePlan.sample(FoliagePlan.RaidZones, raidBlock, cfg.TreeSpacing, 30, r)
+		local out = {}
+		for _, p in list do
+			table.insert(out, math.floor(p.X * 1000 + 0.5))
+		end
+		return out
+	end
+	local a, b, c = xs("raid:alpha"), xs("raid:alpha"), xs("raid:beta")
+	local same = #a == #b
+	if same then
+		for i = 1, #a do
+			if a[i] ~= b[i] then
+				same = false
+			end
+		end
+	end
+	local differ = #a ~= #c
+	if not differ then
+		for i = 1, #a do
+			if a[i] ~= c[i] then
+				differ = true
+			end
+		end
+	end
+	check("foliage: same seed is deterministic", same and #a > 0)
+	check("foliage: a different raid id changes the pattern", differ)
+	check(
+		"foliage: hash is stable and positive",
+		FoliagePlan.hash("x") == FoliagePlan.hash("x")
+			and FoliagePlan.hash("x") > 0
+			and FoliagePlan.hash("x") ~= FoliagePlan.hash("y")
+	)
+
+	local lobbyPts = FoliagePlan.sample(
+		FoliagePlan.LobbyZones,
+		lobbyBlock,
+		cfg.TreeSpacing,
+		cfg.LobbyMaxTrees,
+		FoliagePlan.rng(FoliagePlan.hash("lobby"))
+	)
+	local lobbyOk = true
+	for _, p in lobbyPts do
+		if FoliagePlan.blocked(p.X, p.Z, lobbyBlock) then
+			lobbyOk = false
+		end
+	end
+	check("foliage: lobby sample stays off pads and buildings", lobbyOk)
+	check(
+		"foliage: empty budget yields nothing",
+		#FoliagePlan.sample(
+				FoliagePlan.RaidZones,
+				raidBlock,
+				cfg.TreeSpacing,
+				0,
+				FoliagePlan.rng(1)
+			) == 0
+	)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

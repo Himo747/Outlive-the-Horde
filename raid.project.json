@@ -6,6 +6,15 @@
       "$className": "ReplicatedStorage",
       "Shared": {
         "$path": "src/shared"
+      },
+      "$ignoreUnknownInstances": true,
+      "Assets": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Foliage": {
+          "$path": "assets/foliage",
+          "$ignoreUnknownInstances": true
+        }
       }
     },
     "ServerScriptService": {

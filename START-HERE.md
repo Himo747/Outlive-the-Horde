@@ -54,7 +54,42 @@ cd $HOME\Documents\Outlive-the-Horde
 git pull
 ```
 
-Rojo picks it up automatically. If the update changed `default.project.json`, `lobby.project.json`, or `raid.project.json`, press Ctrl+C in the Rojo window and run the same `.\rojo serve` command again.
+Rojo picks it up automatically. If the update changed `default.project.json`, `lobby.project.json`, or `raid.project.json`, press Ctrl+C in the Rojo window and run the same `.\rojo serve` command again. **This update changed those project files** (it added `ReplicatedStorage.Assets.Foliage`), so restart Rojo once after you pull.
+
+## Tree pack (foliage)
+
+The greybox no longer places placeholder trees or bushes in the lobby courtyard or the raid town (grass, roads, buildings, loot, and zombie spawns are unchanged). When you drop a tree pack in the folder below, the server scatters clones in park/forest zones: Poisson-disk spacing, a raycast onto the ground, a random yaw and scale, and a keep-out around roads, buildings, extracts, and spawns. The raid layout is deterministic for a given raid id; the lobby uses a fixed seed. If the folder is missing or has no Models, nothing is placed and the Output window prints one `[ZE] No foliage pack found` hint.
+
+### Preferred: insert the pack in Studio (survives `rojo serve`)
+
+1. In the Explorer, under **ReplicatedStorage**, you should already see an `Assets` folder with a `Foliage` child (Rojo creates this). If you prefer to keep the pack only in the saved place, you can also create `ServerStorage.Assets.Foliage` by hand — ServerStorage is **not** in the Rojo project at all, so Rojo will never touch it.
+2. Make two subfolders under `Foliage`: **Trees** and **Bushes**.
+3. Insert your pack and move each tree/bush **Model** into the matching subfolder (one Model per plant).
+4. Save the place (Ctrl+S).
+
+Rojo will not delete these. Official Rojo 7 rule: `$ignoreUnknownInstances` defaults to **true** on project nodes that have no `$path` (so unknown children of `ReplicatedStorage` are kept), and this repo also sets `$ignoreUnknownInstances: true` on `ReplicatedStorage.Assets.Foliage` even though that folder *is* mapped from disk (`assets/foliage`). A `rojo serve` therefore leaves Studio-inserted models in that folder alone. They live in the **saved place**, not in git — a brand-new blank place will start with an empty Foliage folder until you insert the pack again or use the `.rbxm` option below.
+
+### Alternative: export `.rbxm` into the repo (survives a fresh place + git pull)
+
+This is the option that Rojo *does* sync, and the one to use if you want the pack on another machine or in a new blank place without re-inserting it.
+
+1. In Studio, right-click each tree/bush Model → **Save to File** as a `.rbxm`.
+2. Put the files here (names can be anything):
+
+```
+assets/foliage/Trees/Birch.rbxm
+assets/foliage/Bushes/Shrub.rbxm
+```
+
+3. `git add` / commit them if you want them in the repo, then `.\\rojo serve`. Rojo maps `assets/foliage` onto `ReplicatedStorage.Assets.Foliage`.
+
+Do **not** drop the files under `src/` — only paths listed in `default.project.json` / `raid.project.json` are synced.
+
+### What each model needs
+
+- It must be a **Model** (not an ungrouped MeshPart, and not a loose Folder of parts). The placer uses `Model:ScaleTo` and `Model:PivotTo`.
+- A **PrimaryPart** at the trunk base is recommended so the pivot is obvious. If it's missing, the placer still plants the model by the bottom of its bounding box, so a slightly off-centre pivot is fine.
+- Anchor the parts. Clones are also anchored, and `ModelStreamingMode` is set to Atomic so a tree streams in as one piece. Hidden scripts on the pack are stripped from clones.
 
 ## Done for the day
 

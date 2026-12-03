@@ -79,6 +79,27 @@ local Config = {
 		SearchDistance = 9, -- authored studs; server check when searching a corpse
 		SearchSeconds = 0.5,
 	},
+	-- Foliage pack: clones of Models under ReplicatedStorage/ServerStorage.Assets.Foliage.
+	-- Authored studs (run through Config.world() at placement). Empty pack = no trees.
+	Foliage = {
+		MaxTrees = 72,
+		MaxBushes = 48,
+		LobbyMaxTrees = 12,
+		LobbyMaxBushes = 10,
+		TreeSpacing = 22,
+		BushSpacing = 10,
+		TreeScaleMin = 0.85,
+		TreeScaleMax = 1.3,
+		BushScaleMin = 0.75,
+		BushScaleMax = 1.2,
+		ExcludeRoad = 8, -- added to the 8-stud half-width of the cross roads
+		ExcludeBuilding = 6,
+		ExcludeExtract = 14,
+		ExcludeSpawn = 12,
+		ExcludeLobbyPad = 6, -- stash, bench, kiosk, queue pad, spawn
+		GroundRayHeight = 50,
+		GroundRayDepth = 80,
+	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {
 		LobbyMusic = 1840163823, -- The Haunted Piano (APMOfficial, 80s)

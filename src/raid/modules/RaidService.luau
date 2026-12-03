@@ -13,6 +13,7 @@ local RaidOutcome = require(ReplicatedStorage.Shared.RaidOutcome)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local SaveService = require(ReplicatedStorage.Shared.SaveService)
 local Util = require(ReplicatedStorage.Shared.Util)
+local FoliageService = require(script.Parent.FoliageService)
 local RaidMap = require(script.Parent.RaidMap)
 local SessionStore = require(script.Parent.SessionStore)
 
@@ -460,6 +461,7 @@ function RaidService.begin(
 		return
 	end
 	local folder = RaidMap.build(workspace, opts.InPlace)
+	FoliageService.placeRaid(folder, RaidMap.origin(opts.InPlace), opts.RaidId)
 	local now = os.clock()
 	local r: Raid = {
 		Id = opts.RaidId,

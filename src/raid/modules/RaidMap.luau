@@ -19,7 +19,6 @@ local C = {
 	Metal = Color3.fromRGB(72, 74, 78),
 	Wood = Color3.fromRGB(92, 74, 58),
 	Snow = Color3.fromRGB(200, 202, 204),
-	Bark = Color3.fromRGB(90, 80, 70),
 	Asphalt = Color3.fromRGB(70, 72, 74),
 	Extract = Color3.fromRGB(70, 140, 90),
 	Grass = Color3.fromRGB(120, 122, 118),
@@ -376,43 +375,6 @@ function RaidMap.build(parent: Instance, inPlace: boolean): Model
 	houses.Parent = root
 	for _, h in RaidLayout.Houses do
 		house(houses, h.Kind, h.X, h.Z, h.SX, h.SZ, h.Yaw, origin)
-	end
-
-	-- A few birch clumps
-	for _, t in
-		{
-			{ -150, -40 },
-			{ -40, 150 },
-			{ 150, -60 },
-			{ 40, -160 },
-			{ -160, 140 },
-			{ 160, 160 },
-		}
-	do
-		box(
-			root,
-			"Trunk",
-			origin.X + t[1],
-			4,
-			origin.Z + t[2],
-			0.6,
-			8,
-			0.6,
-			C.Bark,
-			Enum.Material.Wood
-		)
-		box(
-			root,
-			"Crown",
-			origin.X + t[1],
-			9,
-			origin.Z + t[2],
-			5,
-			4,
-			5,
-			Color3.fromRGB(150, 150, 148),
-			Enum.Material.Grass
-		)
 	end
 
 	local extracts = Instance.new("Folder")

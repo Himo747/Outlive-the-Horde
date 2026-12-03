@@ -17,7 +17,6 @@ local C = {
 	Wood = Color3.fromRGB(92, 74, 58),
 	Yellow = Color3.fromRGB(186, 164, 64),
 	Snow = Color3.fromRGB(200, 202, 204),
-	Bark = Color3.fromRGB(90, 80, 70),
 }
 
 local function part(
@@ -104,11 +103,6 @@ local function panelBlock(
 		end
 	end
 	return m
-end
-
-local function birch(parent: Instance, x: number, z: number)
-	box(parent, "Trunk", x, 6, z, 0.7, 12, 0.7, C.Bark, Enum.Material.Wood)
-	box(parent, "Crown", x, 13, z, 7, 5, 7, Color3.fromRGB(150, 150, 148), Enum.Material.Grass)
 end
 
 local function mannequin(
@@ -210,10 +204,6 @@ function MapBuilder.build(parent: Instance)
 	panelBlock(blocks, "WestBlock", -70, 0, 70, 16, math.pi / 2)
 	panelBlock(blocks, "EastBlock", 72, 8, 60, 16, math.pi / 2)
 
-	for _, t in { { -28, 24 }, { 32, 30 }, { -36, -28 }, { 40, -22 }, { 8, 36 } } do
-		birch(root, t[1], t[2])
-	end
-
 	-- Stash cage
 	local stash = box(root, "StashCage", -22, 2, -6, 8, 4, 6, C.Metal, Enum.Material.DiamondPlate)
 	stash:AddTag(Config.Tags.Stash)
@@ -304,6 +294,10 @@ function MapBuilder.build(parent: Instance)
 
 	root.WorldPivot = CFrame.new()
 	root:ScaleTo(Config.World.Scale)
+
+	-- Pack trees (if any) go down after ScaleTo so the pack isn't scaled twice.
+	local FoliageService = require(script.Parent.RaidModules.FoliageService)
+	FoliageService.placeLobby(root)
 
 	-- NPCs are R15-sized and added after ScaleTo so they stay ~5.2 studs tall.
 	local vendor =
