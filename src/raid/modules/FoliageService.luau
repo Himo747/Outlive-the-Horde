@@ -506,16 +506,25 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number): b
 	return true
 end
 
-local function plant(model: Model, hit: Vector3, yaw: number, scale: number)
+local function plant(
+	model: Model,
+	hit: Vector3,
+	yaw: number,
+	scale: number,
+	tiltX: number,
+	tiltZ: number
+)
 	local s = math.clamp(scale, 0.2, 4)
 	if math.abs(s - 1) > 0.01 then
 		model:ScaleTo(s)
 	end
+	-- Rotate first (yaw + a slight lean), then snap the post-rotation bbox to the ground
+	-- so a tilted tree does not float or bury its collider.
+	model:PivotTo(CFrame.new(hit.X, hit.Y, hit.Z) * CFrame.Angles(tiltX, yaw, tiltZ))
 	local bboxCf, bboxSize = model:GetBoundingBox()
 	local pivot = model:GetPivot()
 	local bottomY = bboxCf.Position.Y - bboxSize.Y / 2
-	local lift = pivot.Position.Y - bottomY
-	model:PivotTo(CFrame.new(hit.X, hit.Y + lift, hit.Z) * CFrame.Angles(0, yaw, 0))
+	model:PivotTo(pivot + Vector3.new(0, hit.Y - bottomY, 0))
 end
 
 local function alreadyHasCollider(model: Model): boolean
@@ -556,13 +565,21 @@ local function placeKind(
 		local worldZ = origin.Z + Config.world(p.Z)
 		local hit = groundAt(worldX, worldZ, ignore)
 		if hit then
-			local clone = pick(models, rand):Clone()
+			local template = pick(models, rand)
+			local clone = template:Clone()
 			clone.Name = kind .. i
 			stripVisualCollision(clone)
 			clone.Parent = parent
-			local scale = scaleMin + rand() * (scaleMax - scaleMin)
+			local lo, hi = FoliagePlan.scaleRange(
+				scaleMin,
+				scaleMax,
+				readNumberAttr(template, Config.Foliage.ScaleMinAttribute, true),
+				readNumberAttr(template, Config.Foliage.ScaleMaxAttribute, true)
+			)
+			local scale = FoliagePlan.scaleBetween(lo, hi, rand(), rand())
 			local yaw = rand() * math.pi * 2
-			plant(clone, hit, yaw, scale)
+			local tiltX, tiltZ = FoliagePlan.tiltRadians(rand(), rand(), Config.Foliage.TiltMax)
+			plant(clone, hit, yaw, scale, tiltX, tiltZ)
 			local _cf, size = clone:GetBoundingBox()
 			local asTree = kind == "Tree"
 				or FoliagePlan.isTreeHeight(size.Y, Config.Foliage.TreeMinHeight)
@@ -800,8 +817,8 @@ local function run(
 				trees,
 				origin,
 				rand,
-				cfg.TreeScaleMin,
-				cfg.TreeScaleMax,
+				cfg.ScaleMin,
+				cfg.ScaleMax,
 				ignore
 			)
 			nTrees = placed

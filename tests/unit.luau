@@ -879,8 +879,36 @@ do
 		cfg.MaxTrees <= 120 and cfg.MaxBushes <= 80 and cfg.LobbyMaxTrees <= 24
 	)
 	check(
-		"foliage: scale ranges are sane",
-		cfg.TreeScaleMin < cfg.TreeScaleMax and cfg.BushScaleMin < 1 and cfg.TreeScaleMax <= 2
+		"foliage: ScaleMin/ScaleMax is a wide mid-biased range",
+		cfg.ScaleMin == 0.6
+			and cfg.ScaleMax == 1.8
+			and cfg.ScaleMin < cfg.ScaleMax
+			and cfg.TiltMax == 3
+			and cfg.BushScaleMin < 1
+	)
+	local dLo, dHi = FoliagePlan.scaleRange(cfg.ScaleMin, cfg.ScaleMax, nil, nil)
+	check("foliage: scaleRange defaults to ScaleMin/ScaleMax", dLo == 0.6 and dHi == 1.8)
+	local aLo, aHi = FoliagePlan.scaleRange(0.6, 1.8, 0.9, 1.1)
+	check("foliage: ZE_ScaleMin/ZE_ScaleMax override the default range", aLo == 0.9 and aHi == 1.1)
+	local sLo, sHi = FoliagePlan.scaleRange(0.6, 1.8, 1.4, 0.8)
+	check("foliage: a swapped attribute range is ordered", sLo == 0.8 and sHi == 1.4)
+	check(
+		"foliage: mid-biased scale is the midpoint when both samples are 0.5",
+		math.abs(FoliagePlan.scaleBetween(0.6, 1.8, 0.5, 0.5) - 1.2) < 1e-9
+	)
+	check(
+		"foliage: mid-biased scale still reaches the ends",
+		math.abs(FoliagePlan.scaleBetween(0.6, 1.8, 0, 0) - 0.6) < 1e-9
+			and math.abs(FoliagePlan.scaleBetween(0.6, 1.8, 1, 1) - 1.8) < 1e-9
+	)
+	local tx, tz = FoliagePlan.tiltRadians(0.5, 0.5, 3)
+	local mx, mz = FoliagePlan.tiltRadians(1, 0, 3)
+	check(
+		"foliage: tilt stays within TiltMax degrees",
+		math.abs(tx) < 1e-9
+			and math.abs(tz) < 1e-9
+			and math.abs(mx - math.rad(3)) < 1e-9
+			and math.abs(mz - math.rad(-3)) < 1e-9
 	)
 	check("foliage: raid has four woodland zones", #FoliagePlan.RaidZones == 4)
 	local raidBlock = FoliagePlan.raidBlockers(

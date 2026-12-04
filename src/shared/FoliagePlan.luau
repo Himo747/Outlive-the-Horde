@@ -247,6 +247,50 @@ function FoliagePlan.sample(
 	return out
 end
 
+-- Clamp and swap a default range, optionally overridden by per-model attributes.
+function FoliagePlan.scaleRange(
+	defaultMin: number,
+	defaultMax: number,
+	attrMin: number?,
+	attrMax: number?
+): (number, number)
+	local lo = if type(attrMin) == "number"
+			and attrMin == attrMin
+			and attrMin > 0
+		then attrMin
+		else defaultMin
+	local hi = if type(attrMax) == "number"
+			and attrMax == attrMax
+			and attrMax > 0
+		then attrMax
+		else defaultMax
+	if lo > hi then
+		lo, hi = hi, lo
+	end
+	lo = math.clamp(lo, 0.2, 4)
+	hi = math.clamp(hi, 0.2, 4)
+	if lo > hi then
+		lo, hi = hi, lo
+	end
+	return lo, hi
+end
+
+-- Average of two uniform samples: a triangular distribution peaked at the midpoint,
+-- so most trees are mid-sized and a few are very small or very large.
+function FoliagePlan.scaleBetween(lo: number, hi: number, u1: number, u2: number): number
+	local a = math.clamp(u1, 0, 1)
+	local b = math.clamp(u2, 0, 1)
+	return lo + (a + b) * 0.5 * (hi - lo)
+end
+
+-- Two small lean angles in radians, each in [-maxDegrees, maxDegrees].
+function FoliagePlan.tiltRadians(u1: number, u2: number, maxDegrees: number): (number, number)
+	local cap = math.rad(math.max(maxDegrees, 0))
+	local a = math.clamp(u1, 0, 1)
+	local b = math.clamp(u2, 0, 1)
+	return (a * 2 - 1) * cap, (b * 2 - 1) * cap
+end
+
 -- Names used to pick a real trunk out of a pack model (case-insensitive).
 function FoliagePlan.isTrunkName(name: string): boolean
 	local n = string.lower(name)

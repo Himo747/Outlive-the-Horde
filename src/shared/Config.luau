@@ -89,8 +89,13 @@ local Config = {
 		LobbyMaxBushes = 10,
 		TreeSpacing = 22,
 		BushSpacing = 10,
-		TreeScaleMin = 0.85,
-		TreeScaleMax = 1.3,
+		-- Size variety when the pack only has 1–2 tree models. Mid-biased random
+		-- in this range; a model may override with ZE_ScaleMin / ZE_ScaleMax.
+		ScaleMin = 0.6,
+		ScaleMax = 1.8,
+		TiltMax = 3, -- degrees of random lean off vertical
+		ScaleMinAttribute = "ZE_ScaleMin",
+		ScaleMaxAttribute = "ZE_ScaleMax",
 		BushScaleMin = 0.75,
 		BushScaleMax = 1.2,
 		ExcludeRoad = 8, -- added to the 8-stud half-width of the cross roads
