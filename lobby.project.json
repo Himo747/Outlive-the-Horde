@@ -39,7 +39,23 @@
       }
     },
     "Workspace": {
-      "$className": "Workspace"
+      "$className": "Workspace",
+      "$ignoreUnknownInstances": true,
+      "Layout": {
+        "$className": "Folder",
+        "$ignoreUnknownInstances": true,
+        "Lobby": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Raid": {
+          "$className": "Folder",
+          "$ignoreUnknownInstances": true
+        },
+        "Guides": {
+          "$path": "assets/guides/lobby-place.model.json"
+        }
+      }
     }
   }
 }

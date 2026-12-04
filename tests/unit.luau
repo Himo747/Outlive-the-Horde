@@ -1,56 +1,7 @@
 -- Run: lune run tests/unit   (from the project root). Pure-logic tests: no engine needed.
 -- Shared modules use `require(script.Parent.X)` (Rojo). This loader gives them a fake
 -- parent folder so the same files run under lune.
-local fs = require("@lune/fs")
-local luau = require("@lune/luau")
-
-local parent: { [string]: any } = {}
-local function loadShared(name: string): any
-	if parent[name] ~= nil then
-		return parent[name]
-	end
-	parent[name] = false -- cycle guard
-	local src = fs.readFile("src/shared/" .. name .. ".luau")
-	local fn = luau.load(src, {
-		debugName = name,
-		environment = {
-			require = function(target: any): any
-				if type(target) == "string" then
-					error("unexpected string require in " .. name .. ": " .. target)
-				end
-				return target
-			end,
-			script = { Parent = parent },
-			table = table,
-			math = math,
-			string = string,
-			pairs = pairs,
-			ipairs = ipairs,
-			tostring = tostring,
-			tonumber = tonumber,
-			type = type,
-			typeof = typeof,
-			assert = assert,
-			error = error,
-			print = print,
-			select = select,
-			pcall = pcall,
-			xpcall = xpcall,
-			setmetatable = setmetatable,
-			getmetatable = getmetatable,
-			rawget = rawget,
-			rawset = rawset,
-			next = next,
-			unpack = table.unpack,
-			tick = os.clock,
-			os = os,
-			_G = {},
-		} :: any,
-	})
-	local result = fn()
-	parent[name] = result
-	return result
-end
+local loadShared: (string) -> any = require("../tools/loader")
 
 local Items = loadShared("Items")
 local Quests = loadShared("Quests")
@@ -73,6 +24,7 @@ local ZombieHit = loadShared("ZombieHit")
 local Stance = loadShared("Stance")
 local BuildingPlan = loadShared("BuildingPlan")
 local KitRules = loadShared("KitRules")
+local LayoutGuides = loadShared("LayoutGuides") -- after Config + RaidLayout
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -1854,6 +1806,81 @@ do
 		names["Rusted Tram Depot"] == true and names["Kolkhoz Grain Silo"] == true
 	)
 	check("extracts: none share a known extraction-game exit name", ok)
+end
+
+-- ── Manual layout (Workspace.Layout) ──
+do
+	check(
+		"baseName: 'Lobby Building 2' == 'lobby building'",
+		BuildingPlan.baseName("Lobby Building 2") == BuildingPlan.baseName("Lobby Building")
+	)
+	check(
+		"baseName: copy suffix stripped",
+		BuildingPlan.baseName("Cottage (interior) 3") == BuildingPlan.baseName("Cottage (interior)")
+	)
+	check(
+		"dominantYaw: axis aligned is 0",
+		BuildingPlan.dominantYaw({ { Yaw = 0, W = 10 }, { Yaw = math.pi / 2, W = 5 } }) == 0
+	)
+	local y = BuildingPlan.dominantYaw({
+		{ Yaw = math.rad(30), W = 10 },
+		{ Yaw = math.rad(30 + 90), W = 4 },
+	})
+	check(
+		"dominantYaw: 30 degree walls",
+		math.abs(y - math.rad(30)) < 1e-6 or math.abs(y - math.rad(30 - 90)) < 1e-6
+	)
+	check("dominantYaw: empty is 0", BuildingPlan.dominantYaw({}) == 0)
+
+	local s = Config.World.Scale
+	local roads = RaidLayout.roadRects(s)
+	check("roadRects: two roads", #roads == 2)
+	check(
+		"roadRects: X road is 16*scale wide in Z",
+		math.abs((roads[1].Z1 - roads[1].Z0) - 16 * s) < 1e-6
+	)
+	check(
+		"roadRects: Z road is 16*scale wide in X",
+		math.abs((roads[2].X1 - roads[2].X0) - 16 * s) < 1e-6
+	)
+
+	-- A hand-placed lobby building is left where it is and the auto ones go round it.
+	local keep = { X0 = -20, X1 = 20, Z0 = -20, Z1 = 20 }
+	local manual = BuildingPlan.box(60, 0, 30, 30, 0)
+	local out = BuildingPlan.lobby({
+		KeepOut = keep,
+		Gap = 6,
+		Blocked = { manual },
+		East = { Id = "e", SX = 30, SZ = 40, Front = "S" },
+	})
+	local clear = true
+	if out.East then
+		local pl = out.East
+		clear = not BuildingPlan.overlap(BuildingPlan.box(pl.X, pl.Z, 30, 40, pl.Yaw), manual, 0)
+	end
+	check("lobby: auto building avoids a Blocked hand-placed one", clear)
+	check("lobby: Blocked grows Bounds", out.Bounds.X1 >= 60 + 15 - 1e-6)
+
+	local lobby = LayoutGuides.lobby()
+	local raid = LayoutGuides.raid(0, Config.Raid.InPlaceOffset)
+	check("guides: lobby has parts", #lobby > 15)
+	check("guides: raid has roads, extracts, spawns", #raid >= 40)
+	local minZ, maxZ = math.huge, -math.huge
+	local names, dup = {}, false
+	for _, g in raid do
+		minZ, maxZ = math.min(minZ, g.Z), math.max(maxZ, g.Z)
+		if names[g.Name] then
+			dup = true
+		end
+		names[g.Name] = true
+	end
+	check(
+		"guides: raid sits at the in-place offset",
+		math.abs((minZ + maxZ) / 2 - Config.Raid.InPlaceOffset) < 40 * s
+	)
+	check("guides: raid part names are unique (stable Rojo diffs)", not dup)
+	check("guides: deterministic", #LayoutGuides.raid(0, Config.Raid.InPlaceOffset) == #raid)
+	check("config: RaidAutoFill defaults on", Config.Buildings.RaidAutoFill == true)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

@@ -653,7 +653,23 @@ local function isCharacter(model: Model): boolean
 	return false
 end
 
+-- Buildings Luke placed by hand (Workspace.Layout.*) are never trees.
+local function inLayout(inst: Instance): boolean
+	local layout = Workspace:FindFirstChild("Layout")
+	return layout ~= nil and inst:IsDescendantOf(layout)
+end
+
 local function isProtectedModel(model: Model): boolean
+	if inLayout(model) then
+		return true
+	end
+	local cur: Instance? = model
+	while cur and cur ~= Workspace do
+		if cur:GetAttribute("ZE_Building") == true then
+			return true
+		end
+		cur = cur.Parent
+	end
 	if FoliagePlan.isProtectedName(model.Name) then
 		return true
 	end

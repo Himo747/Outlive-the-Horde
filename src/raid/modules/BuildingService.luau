@@ -11,10 +11,19 @@ local BuildingPlan = require(ReplicatedStorage.Shared.BuildingPlan)
 local Config = require(ReplicatedStorage.Shared.Config)
 local FoliagePlan = require(ReplicatedStorage.Shared.FoliagePlan)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
+local DoorService = require(script.Parent.DoorService)
+local LayoutService = require(script.Parent.LayoutService)
 
 local BuildingService = {}
 
-export type Found = { Lobby: { [number]: Model }, Interiors: { Model } }
+export type Found = {
+	Lobby: { [number]: Model },
+	Interiors: { Model },
+	-- Models Luke placed himself under Workspace.Layout (used in place).
+	LayoutLobby: { [number]: Model }, -- by lobby building number
+	LayoutLobbyExtra: { Model }, -- in Layout.Lobby but not named "Lobby Building N"
+	LayoutRaid: { Model },
+}
 export type Doorway = {
 	X: number, -- on the outer wall plane, relative to the geometry's AABB centre
 	Z: number,
@@ -30,6 +39,7 @@ export type Info = {
 	Size: Vector3, -- AABB of the solid parts, template axes
 	Center: Vector3,
 	Pivot: CFrame,
+	Frame: number, -- yaw of the axes everything below is measured in (0 for pack templates)
 	Off: Vector3, -- AABB centre minus the pivot position
 	BaseRel: number, -- Y (relative to the centre) that rests on the ground
 	Front: BuildingPlan.Side,
@@ -64,7 +74,21 @@ local function walk(inst: Instance, found: Found)
 end
 
 function BuildingService.discover(label: string): Found
-	local found: Found = { Lobby = {}, Interiors = {} }
+	local found: Found = {
+		Lobby = {},
+		Interiors = {},
+		LayoutLobby = {},
+		LayoutLobbyExtra = {},
+		LayoutRaid = LayoutService.models("Raid"),
+	}
+	for _, m in LayoutService.models("Lobby") do
+		local idx = BuildingPlan.lobbyIndex(m.Name)
+		if idx and not found.LayoutLobby[idx] then
+			found.LayoutLobby[idx] = m
+		else
+			table.insert(found.LayoutLobbyExtra, m)
+		end
+	end
 	for _, svc in { ReplicatedStorage :: Instance, ServerStorage :: Instance } do
 		local assets = svc:FindFirstChild("Assets")
 		if assets then
@@ -77,6 +101,20 @@ function BuildingService.discover(label: string): Found
 	local names = {}
 	for _, m in found.Interiors do
 		table.insert(names, m.Name)
+	end
+	local placedByHand = #found.LayoutRaid + #found.LayoutLobbyExtra
+	for _ in found.LayoutLobby do
+		placedByHand += 1
+	end
+	if placedByHand > 0 then
+		print(
+			("[ZE] Buildings (%s): %d placed by hand in Workspace.Layout (lobby %d, raid %d); they are used in place"):format(
+				label,
+				placedByHand,
+				placedByHand - #found.LayoutRaid,
+				#found.LayoutRaid
+			)
+		)
 	end
 	print(
 		("[ZE] Buildings (%s): lobby 1=%s 2=%s 3=%s; %d interior model(s)%s"):format(
@@ -113,28 +151,38 @@ local function solid(d: Instance): BasePart?
 	return d
 end
 
-local function partHalf(p: BasePart): Vector3
-	local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = p.CFrame:GetComponents()
+-- Centre and half extents of a part's AABB in a frame yawed by `frame` radians about Y
+-- (frame 0 is the world). Buildings Luke rotated by hand are measured in their own frame.
+local function partBox(p: BasePart, frame: number): (Vector3, Vector3)
+	local cf = CFrame.Angles(0, -frame, 0) * p.CFrame
+	local _, _, _, r00, r01, r02, r10, r11, r12, r20, r21, r22 = cf:GetComponents()
 	local s = p.Size
-	return Vector3.new(
-		(math.abs(r00) * s.X + math.abs(r01) * s.Y + math.abs(r02) * s.Z) / 2,
-		(math.abs(r10) * s.X + math.abs(r11) * s.Y + math.abs(r12) * s.Z) / 2,
-		(math.abs(r20) * s.X + math.abs(r21) * s.Y + math.abs(r22) * s.Z) / 2
-	)
+	return cf.Position,
+		Vector3.new(
+			(math.abs(r00) * s.X + math.abs(r01) * s.Y + math.abs(r02) * s.Z) / 2,
+			(math.abs(r10) * s.X + math.abs(r11) * s.Y + math.abs(r12) * s.Z) / 2,
+			(math.abs(r20) * s.X + math.abs(r21) * s.Y + math.abs(r22) * s.Z) / 2
+		)
 end
 
--- World AABB (min, max) of a model's solid parts: the real geometry, not the pivot and not
--- invisible trigger volumes.
-local function bounds(root: Instance): (Vector3?, Vector3?)
+local function partHalf(p: BasePart): Vector3
+	local _, half = partBox(p, 0)
+	return half
+end
+
+-- AABB (min, max) of a model's solid parts in the frame yawed by `frame`: the real
+-- geometry, not the pivot and not invisible trigger volumes.
+local function bounds(root: Instance, frame: number?): (Vector3?, Vector3?)
+	local f = frame or 0
 	local lo = Vector3.new(math.huge, math.huge, math.huge)
 	local hi = Vector3.new(-math.huge, -math.huge, -math.huge)
 	local any = false
 	for _, d in root:GetDescendants() do
 		local p = solid(d)
 		if p then
-			local h = partHalf(p)
-			lo = lo:Min(p.Position - h)
-			hi = hi:Max(p.Position + h)
+			local c, h = partBox(p, f)
+			lo = lo:Min(c - h)
+			hi = hi:Max(c + h)
 			any = true
 		end
 	end
@@ -142,6 +190,22 @@ local function bounds(root: Instance): (Vector3?, Vector3?)
 		return nil, nil
 	end
 	return lo, hi
+end
+
+-- Which way a hand-placed building's walls run (radians, -45..45 degrees), from its parts.
+local function modelFrame(model: Model): number
+	local items: { BuildingPlan.YawItem } = {}
+	for _, d in model:GetDescendants() do
+		local p = solid(d)
+		if p and math.abs(p.CFrame.UpVector.Y) > 0.9 then
+			local r = p.CFrame.RightVector
+			table.insert(items, {
+				Yaw = math.atan2(-r.Z, r.X),
+				W = p.Size.X * p.Size.Y * p.Size.Z,
+			})
+		end
+	end
+	return BuildingPlan.dominantYaw(items)
 end
 
 local function inDoorNamed(d: Instance, root: Instance): boolean
@@ -295,14 +359,20 @@ local function probeShape(probe: Model, size: Vector3, wantNotch: boolean): Prob
 	return { Doorways = doorways, Scores = scores, Notch = notch }
 end
 
-function BuildingService.measure(model: Model, id: string, wantNotch: boolean): Info?
-	local lo, hi = bounds(model)
+function BuildingService.measure(
+	model: Model,
+	id: string,
+	wantNotch: boolean,
+	frameYaw: number?
+): Info?
+	local frame = frameYaw or 0
+	local lo, hi = bounds(model, frame)
 	if not lo or not hi or hi.X - lo.X < 1 or hi.Z - lo.Z < 1 then
 		warn("[ZE] Buildings: " .. model:GetFullName() .. " has no parts to measure; skipped")
 		return nil
 	end
 	local size = hi - lo
-	local center = (lo + hi) / 2
+	local center = CFrame.Angles(0, frame, 0):VectorToWorldSpace((lo + hi) / 2)
 	local pivot = model:GetPivot()
 	-- Park a copy high above the map (translation only, so its axes stay the template's)
 	-- and ray-probe it: doorways, which facade has the entrances, the L's notch.
@@ -315,7 +385,13 @@ function BuildingService.measure(model: Model, id: string, wantNotch: boolean): 
 			d.CanQuery = solid(d) ~= nil
 		end
 	end
-	probe:PivotTo(probe:GetPivot() + (PROBE_CENTER - center))
+	-- Rigid move that puts the frame-aligned AABB centre at PROBE_CENTER with the walls on the axes.
+	probe:PivotTo(
+		CFrame.new(PROBE_CENTER)
+			* CFrame.Angles(0, -frame, 0)
+			* CFrame.new(-center)
+			* probe:GetPivot()
+	)
 	probe.Parent = Workspace
 	local ok, res = pcall(probeShape, probe, size, wantNotch)
 	probe:Destroy()
@@ -376,6 +452,7 @@ function BuildingService.measure(model: Model, id: string, wantNotch: boolean): 
 		Size = size,
 		Center = center,
 		Pivot = pivot,
+		Frame = frame,
 		Off = center - pivot.Position,
 		BaseRel = baseRel,
 		Front = front,
@@ -524,12 +601,12 @@ end
 
 -- +1 / -1 along `axis` ("X" or "Z"): which way is outside the building at a door.
 -- A roof overhead means inside; open sky means outside; else the longer free run wins.
-local function outwardSign(clone: Model, mid: Vector3, axis: string, center: Vector3): number
+local function outwardSign(clone: Model, mid: Vector3, dir: Vector3, center: Vector3): number
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { clone }
 	local function vec(s: number): Vector3
-		return if axis == "X" then Vector3.new(s, 0, 0) else Vector3.new(0, 0, s)
+		return dir * s
 	end
 	local covered: { [number]: boolean } = {}
 	local run: { [number]: number } = {}
@@ -544,15 +621,19 @@ local function outwardSign(clone: Model, mid: Vector3, axis: string, center: Vec
 	if math.abs(run[1] - run[-1]) > 1 then
 		return if run[1] > run[-1] then 1 else -1
 	end
-	local d = if axis == "X" then mid.X - center.X else mid.Z - center.Z
-	return if d >= 0 then 1 else -1
+	return if (mid - center):Dot(dir) >= 0 then 1 else -1
 end
 
 -- Turns the pack's own door parts/models (named Door, Entrance, ...) that stand at ground
 -- level into working hinged doors. Returns the centres of the doors it converted.
 type Cand = { Parts: { BasePart }, Source: Instance }
 
-local function convertDoors(clone: Model, center: Vector3, groundY: number): { Vector3 }
+local function convertDoors(
+	clone: Model,
+	center: Vector3,
+	groundY: number,
+	frame: number
+): { Vector3 }
 	local cfg = Config.Buildings
 	local cands: { Cand } = {}
 	local claimed: { [Instance]: boolean } = {}
@@ -591,9 +672,9 @@ local function convertDoors(clone: Model, center: Vector3, groundY: number): { V
 		local leaf = c.Parts[1]
 		local leafVol = -1
 		for _, p in c.Parts do
-			local h = partHalf(p)
-			lo = lo:Min(p.Position - h)
-			hi = hi:Max(p.Position + h)
+			local pc, h = partBox(p, frame)
+			lo = lo:Min(pc - h)
+			hi = hi:Max(pc + h)
 			local vol = p.Size.X * p.Size.Y * p.Size.Z
 			if vol > leafVol then
 				leaf, leafVol = p, vol
@@ -604,10 +685,14 @@ local function convertDoors(clone: Model, center: Vector3, groundY: number): { V
 		if not BuildingPlan.doorSized(h, w, t) or lo.Y - groundY > cfg.SillMax + 1 then
 			continue -- not a ground-level door-sized leaf (balcony door, big wall panel, ...)
 		end
-		local mid = (lo + hi) / 2
-		local s = outwardSign(clone, mid, axis, center)
-		local nx = if axis == "X" then s else 0
-		local nz = if axis == "Z" then s else 0
+		-- Measured in the building's frame; the door itself is built in world space.
+		local toWorld = CFrame.Angles(0, frame, 0)
+		local mid = toWorld:VectorToWorldSpace((lo + hi) / 2)
+		local axisDir =
+			toWorld:VectorToWorldSpace(if axis == "X" then Vector3.xAxis else Vector3.zAxis)
+		local s = outwardSign(clone, mid, axisDir, center)
+		local normal = axisDir * s
+		local nx, nz = normal.X, normal.Z
 		local ax, az = BuildingPlan.alongOf(nx, nz)
 		local cf =
 			CFrame.fromMatrix(mid, Vector3.new(ax, 0, az), Vector3.yAxis, Vector3.new(nx, 0, nz))
@@ -643,12 +728,11 @@ function BuildingService.installDoors(
 	yaw: number,
 	groundY: number
 ): (number, number)
-	local existing = convertDoors(clone, center, groundY)
+	local existing = convertDoors(clone, center, groundY, yaw)
 	local cut = 0
 	for _, dw in info.Doorways do
 		local rx, rz = BuildingPlan.rot(dw.X, dw.Z, yaw)
 		local nx, nz = BuildingPlan.rot(dw.NX, dw.NZ, yaw)
-		nx, nz = math.floor(nx + 0.5), math.floor(nz + 0.5)
 		local px, pz = center.X + rx, center.Z + rz
 		local dup = false
 		for _, e in existing do
@@ -885,7 +969,7 @@ function BuildingService.fillCrates(clone: Model, scan: Scan, rand: () -> number
 	end
 	local spots = BuildingPlan.pickSpots(scan.Cells, want * 4, cfg.CrateSpacing, 4, rand)
 	local scale = Config.World.Scale
-	local staging = clone.Parent or Workspace
+	local staging = Workspace
 	local placed = 0
 	for _, cell in spots do
 		if placed >= want then
@@ -929,7 +1013,120 @@ end
 
 -- ── Raid ──
 
-local function raidBlockers(): BuildingPlan.Blockers
+-- ── Buildings Luke placed by hand (Workspace.Layout.*) ──
+
+type Adopted = {
+	Model: Model,
+	Frame: number, -- yaw of the walls
+	Center: Vector3, -- AABB centre, world
+	Size: Vector3, -- AABB size in the building's own frame
+	Box: BuildingPlan.OBB, -- absolute world studs
+	Ground: number, -- Y that rests on the ground
+	Snapped: boolean,
+	Doors: number,
+}
+
+local infoCache: { [Model]: Info } = {}
+setmetatable(infoCache, { __mode = "k" })
+
+-- Uses a hand-placed Model where it stands: anchors it, converts/cuts doors, and (if its
+-- ZE_SnapToGround attribute is true) drops it onto the ground. Doors are done once; a raid
+-- that starts a second time in the same server reuses them.
+local function adopt(model: Model, id: string, fallbackGround: number): Adopted?
+	local first = model:GetAttribute("ZE_Adopted") ~= true
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true -- pathfinding sees anchored collidable parts as obstacles
+		end
+	end
+	model:SetAttribute("ZE_Building", true)
+	local frame = if first then modelFrame(model) else tonumber(model:GetAttribute("ZE_Frame")) or 0
+	local info: Info
+	local cached = infoCache[model]
+	if first or not cached then
+		local measured = BuildingService.measure(model, id, false, frame)
+		if not measured then
+			warn("[ZE] Layout: could not measure '" .. model:GetFullName() .. "'; skipped")
+			return nil
+		end
+		infoCache[model] = measured
+		info = measured
+	else
+		info = cached
+	end
+	local lo, hi = bounds(model, frame)
+	if not lo or not hi then
+		return nil
+	end
+	local size = hi - lo
+	local center = CFrame.Angles(0, frame, 0):VectorToWorldSpace((lo + hi) / 2)
+	local ground = center.Y + info.BaseRel
+	local snapped = false
+	if first and model:GetAttribute("ZE_SnapToGround") == true then
+		local exclude: { Instance } = { model }
+		local layout = Workspace:FindFirstChild("Layout")
+		if layout then
+			table.insert(exclude, layout)
+		end
+		local target = groundFor(
+			BuildingPlan.box(center.X, center.Z, size.X, size.Z, frame),
+			fallbackGround,
+			exclude
+		)
+		model:PivotTo(model:GetPivot() + Vector3.new(0, target - ground, 0))
+		center += Vector3.new(0, target - ground, 0)
+		ground = target
+		snapped = true
+	end
+	local doors = 0
+	if first then
+		local converted, cut = BuildingService.installDoors(model, info, center, frame, ground)
+		doors = converted + cut
+		model:SetAttribute("ZE_Doors", doors)
+		model:SetAttribute("ZE_Adopted", true)
+		model:SetAttribute("ZE_Frame", frame)
+	else
+		doors = tonumber(model:GetAttribute("ZE_Doors")) or 0
+	end
+	return {
+		Model = model,
+		Frame = frame,
+		Center = center,
+		Size = size,
+		Box = BuildingPlan.box(center.X, center.Z, size.X, size.Z, frame),
+		Ground = ground,
+		Snapped = snapped,
+		Doors = doors,
+	}
+end
+
+-- Fresh loot for a new raid: old crates go, doors close, then the interior is scanned and
+-- stocked like an auto-placed building.
+local function restockRaidBuilding(model: Model, rand: () -> number): (number, Scan)
+	for _, d in model:GetDescendants() do
+		if d:HasTag(Config.Tags.Loot) then
+			d:Destroy()
+		end
+	end
+	for _, d in model:GetDescendants() do
+		if d:IsA("Model") and d:HasTag(Config.Tags.Door) then
+			DoorService.setOpen(d, false, false)
+		end
+	end
+	if not model:FindFirstChild("InteriorVolume") then
+		addInteriorVolume(model)
+	end
+	local scan = BuildingService.scan(model)
+	return BuildingService.fillCrates(model, scan, rand), scan
+end
+
+local function fmtYaw(a: Adopted): string
+	return ("%.0f"):format(math.deg(a.Frame))
+end
+
+-- ── Raid ──
+
+local function raidBlockers(extra: { BuildingPlan.OBB }): BuildingPlan.Blockers
 	local cfg = Config.Buildings
 	local s = Config.World.Scale
 	local boxes: { BuildingPlan.OBB } = {}
@@ -945,6 +1142,9 @@ local function raidBlockers(): BuildingPlan.Blockers
 			)
 		)
 	end
+	for _, b in extra do
+		table.insert(boxes, b)
+	end
 	local circles: { BuildingPlan.Circle } = {}
 	for _, sp in RaidLayout.Spawns do
 		table.insert(circles, { X = sp.X * s, Z = sp.Z * s, R = cfg.SpawnRadius })
@@ -959,8 +1159,82 @@ local function raidBlockers(): BuildingPlan.Blockers
 	return { Boxes = boxes, Circles = circles }
 end
 
--- Places the "(interior)" buildings. Returns foliage keep-out boxes in authored studs,
--- or nil when the pack has no interior models (the caller then builds the greybox houses).
+-- Hand-placed buildings are never moved, but Output says if one sits on a road, an extract
+-- pad, a spawn, another building, or outside the fence.
+local function warnRaidOverlaps(list: { Adopted }, origin: Vector3)
+	local s = Config.World.Scale
+	local roads = RaidLayout.roadRects(s)
+	local roadNames = { "the X road", "the Z road" }
+	local size = RaidLayout.Size
+	for i, a in list do
+		local rel = BuildingPlan.box(
+			a.Center.X - origin.X,
+			a.Center.Z - origin.Z,
+			a.Size.X,
+			a.Size.Z,
+			a.Frame
+		)
+		local name = "Layout.Raid '" .. a.Model.Name .. "'"
+		for ri, r in roads do
+			if BuildingPlan.hitsRect(rel, r, 0) then
+				warn(
+					"[ZE] Layout: "
+						.. name
+						.. " overlaps "
+						.. roadNames[ri]
+						.. "; left where you put it"
+				)
+			end
+		end
+		for _, ex in RaidLayout.Extracts do
+			if
+				BuildingPlan.overlap(
+					rel,
+					BuildingPlan.box(ex.X * s, ex.Z * s, ex.SX * s, ex.SZ * s, 0),
+					0
+				)
+			then
+				warn("[ZE] Layout: " .. name .. " overlaps the extract pad '" .. ex.Name .. "'")
+			end
+		end
+		for k, sp in RaidLayout.Spawns do
+			if BuildingPlan.circleHits({ X = sp.X * s, Z = sp.Z * s, R = 3 }, rel, 0) then
+				warn("[ZE] Layout: " .. name .. " covers player spawn " .. k)
+			end
+		end
+		for k, zs in RaidLayout.ZombieSpawns do
+			if BuildingPlan.circleHits({ X = zs.X * s, Z = zs.Z * s, R = 1 }, rel, 0) then
+				warn("[ZE] Layout: " .. name .. " covers zombie spawn " .. k)
+			end
+		end
+		local ex, ez = BuildingPlan.extents(rel)
+		if
+			rel.X - ex < size.X0 * s
+			or rel.X + ex > size.X1 * s
+			or rel.Z - ez < size.Z0 * s
+			or rel.Z + ez > size.Z1 * s
+		then
+			warn("[ZE] Layout: " .. name .. " reaches outside the fenced raid map")
+		end
+		for j = i + 1, #list do
+			if BuildingPlan.overlap(a.Box, list[j].Box, 0) then
+				warn(
+					"[ZE] Layout: "
+						.. name
+						.. " overlaps Layout.Raid '"
+						.. list[j].Model.Name
+						.. "'"
+				)
+			end
+		end
+	end
+end
+
+-- Builds the raid's buildings. Models in Workspace.Layout.Raid are used where they stand
+-- (doors, interior volume, fresh crates every raid); then, unless Config.Buildings.RaidAutoFill
+-- is false, the "(interior)" models you did not place are laid along the roads around them.
+-- Returns foliage keep-out boxes in authored studs, or nil when there is nothing at all
+-- (the caller then builds the greybox houses).
 function BuildingService.placeRaid(
 	parent: Instance,
 	origin: Vector3,
@@ -969,13 +1243,84 @@ function BuildingService.placeRaid(
 	found: Found
 ): { FoliagePlan.Box }?
 	local cfg = Config.Buildings
-	if #found.Interiors == 0 then
+	local layout = found.LayoutRaid
+	if #found.Interiors == 0 and #layout == 0 then
 		return nil
+	end
+	local s = Config.World.Scale
+	local boxes: { FoliagePlan.Box } = {}
+	local extra: { BuildingPlan.OBB } = {}
+	local adopted: { Adopted } = {}
+	local usedNames: { [string]: boolean } = {}
+	local totalCrates = 0
+	local totalDoors = 0
+	for i, m in layout do
+		local ad = adopt(m, m.Name, groundY)
+		if ad then
+			table.insert(adopted, ad)
+			usedNames[BuildingPlan.baseName(m.Name)] = true
+			local rand =
+				FoliagePlan.rng(FoliagePlan.hash(("layout:%s:%s:%d"):format(raidId, m.Name, i)))
+			local crates, scan = restockRaidBuilding(m, rand)
+			totalCrates += crates
+			totalDoors += ad.Doors
+			print(
+				("[ZE] Buildings: Layout.Raid '%s' in place at (%.0f, %.0f), yaw %s, %s, ground %.2f, doors %d, interior ~%d sq studs, %d crate(s)"):format(
+					m.Name,
+					ad.Center.X - origin.X,
+					ad.Center.Z - origin.Z,
+					fmtYaw(ad),
+					if ad.Snapped then "snapped to ground" else "not moved",
+					ad.Ground,
+					ad.Doors,
+					math.floor(scan.Area + 0.5),
+					crates
+				)
+			)
+			table.insert(boxes, {
+				X = (ad.Center.X - origin.X) / s,
+				Z = (ad.Center.Z - origin.Z) / s,
+				SX = ad.Size.X / s,
+				SZ = ad.Size.Z / s,
+				Yaw = ad.Frame,
+			})
+			table.insert(
+				extra,
+				BuildingPlan.box(
+					ad.Center.X - origin.X,
+					ad.Center.Z - origin.Z,
+					ad.Size.X + cfg.Gap * 2,
+					ad.Size.Z + cfg.Gap * 2,
+					ad.Frame
+				)
+			)
+		end
+	end
+	warnRaidOverlaps(adopted, origin)
+	local autoModels: { Model } = {}
+	if cfg.RaidAutoFill then
+		for _, m in found.Interiors do
+			if not usedNames[BuildingPlan.baseName(m.Name)] then
+				table.insert(autoModels, m)
+			end
+		end
+	end
+	if #adopted > 0 then
+		print(
+			("[ZE] Buildings: raid: %d placed by hand; auto-fill %s (%d model(s) left to place)"):format(
+				#adopted,
+				if cfg.RaidAutoFill then "on" else "off (Config.Buildings.RaidAutoFill)",
+				#autoModels
+			)
+		)
+	end
+	if #autoModels == 0 then
+		return boxes
 	end
 	local infos: { [string]: Info } = {}
 	local footprints: { BuildingPlan.Footprint } = {}
 	local seen: { [string]: number } = {}
-	for _, m in found.Interiors do
+	for _, m in autoModels do
 		local n = (seen[m.Name] or 0) + 1
 		seen[m.Name] = n
 		local id = if n > 1 then m.Name .. " #" .. n else m.Name
@@ -988,7 +1333,6 @@ function BuildingService.placeRaid(
 			)
 		end
 	end
-	local s = Config.World.Scale
 	local rand = FoliagePlan.rng(FoliagePlan.hash("buildings:" .. raidId))
 	local placements, skipped = BuildingPlan.frontage(footprints, {
 		Half = RaidLayout.Size.X1 * s - cfg.FenceInset,
@@ -997,15 +1341,14 @@ function BuildingService.placeRaid(
 		Gap = cfg.Gap,
 		IntersectionClear = cfg.IntersectionClear,
 		Step = cfg.Step,
-		Max = cfg.RaidMax,
+		Max = math.max(0, cfg.RaidMax - #adopted),
 		AllowRepeats = cfg.AllowRepeats,
-		Blockers = raidBlockers(),
+		Blockers = raidBlockers(extra),
 		BlockMargin = 0,
 	}, rand)
-	local boxes: { FoliagePlan.Box } = {}
 	local distinct: { [string]: boolean } = {}
-	local totalCrates = 0
-	local totalDoors = 0
+	local totalAutoCrates = 0
+	local totalAutoDoors = 0
 	for i, pl in placements do
 		local info = infos[pl.Id]
 		local clone, center, ground =
@@ -1015,8 +1358,8 @@ function BuildingService.placeRaid(
 		addInteriorVolume(clone)
 		local scan = BuildingService.scan(clone)
 		local crates = BuildingService.fillCrates(clone, scan, rand)
-		totalCrates += crates
-		totalDoors += converted + cut
+		totalAutoCrates += crates
+		totalAutoDoors += converted + cut
 		distinct[pl.Id] = true
 		print(
 			("[ZE] Buildings: %s ground %.2f, doors %d (%d from the pack, %d cut into doorways), interior ~%d sq studs over %d cells, %d crate(s), front %s (%s)"):format(
@@ -1045,12 +1388,13 @@ function BuildingService.placeRaid(
 		nDistinct += 1
 	end
 	print(
-		("[ZE] Buildings: raid placed %d (%d of %d models), %d crates, %d doors%s"):format(
+		("[ZE] Buildings: raid placed %d by hand + %d auto (%d of %d models), %d crates, %d doors%s"):format(
+			#adopted,
 			#placements,
 			nDistinct,
 			#footprints,
-			totalCrates,
-			totalDoors,
+			totalCrates + totalAutoCrates,
+			totalDoors + totalAutoDoors,
 			if #skipped > 0 then "; skipped (no room): " .. table.concat(skipped, ", ") else ""
 		)
 	)
@@ -1067,10 +1411,44 @@ function BuildingService.placeLobby(
 	found: Found
 ): ({ [number]: boolean }, BuildingPlan.Rect)
 	local cfg = Config.Buildings
+	local placed: { [number]: boolean } = {}
+	local manual: { BuildingPlan.OBB } = {}
+	local manualAds: { Adopted } = {}
+	local function adoptLobby(m: Model, slot: number?)
+		local ad = adopt(m, m.Name, groundY)
+		if ad then
+			table.insert(manual, ad.Box)
+			table.insert(manualAds, ad)
+			if slot then
+				placed[slot] = true
+			end
+			print(
+				("[ZE] Buildings: Layout.Lobby '%s'%s in place at (%.0f, %.0f), yaw %s, %s, ground %.2f, doors %d"):format(
+					m.Name,
+					if slot then " (= Lobby Building " .. slot .. ")" else " (extra)",
+					ad.Center.X,
+					ad.Center.Z,
+					fmtYaw(ad),
+					if ad.Snapped then "snapped to ground" else "not moved",
+					ad.Ground,
+					ad.Doors
+				)
+			)
+		end
+	end
+	for i = 1, 3 do
+		local m = found.LayoutLobby[i]
+		if m then
+			adoptLobby(m, i)
+		end
+	end
+	for _, m in found.LayoutLobbyExtra do
+		adoptLobby(m, nil)
+	end
 	local infos: { [number]: Info } = {}
 	for i = 1, 3 do
 		local m = found.Lobby[i]
-		if m then
+		if m and not placed[i] then
 			local info = BuildingService.measure(m, "Lobby Building " .. i, i == 3)
 			if info then
 				infos[i] = info
@@ -1101,14 +1479,37 @@ function BuildingService.placeLobby(
 		return { Id = info.Id, SX = info.Size.X, SZ = info.Size.Z, Front = info.Front }
 	end
 	local st, gap = cfg.LobbyStations, cfg.LobbyStationGap
+	local keep = { X0 = st.X0 - gap, X1 = st.X1 + gap, Z0 = st.Z0 - gap, Z1 = st.Z1 + gap }
+	for _, a in manualAds do
+		if BuildingPlan.hitsRect(a.Box, keep, 0) then
+			warn(
+				"[ZE] Layout: Layout.Lobby '"
+					.. a.Model.Name
+					.. "' overlaps the lobby stations area; left where you put it"
+			)
+		end
+	end
+	for i, a in manualAds do
+		for j = i + 1, #manualAds do
+			if BuildingPlan.overlap(a.Box, manualAds[j].Box, 0) then
+				warn(
+					"[ZE] Layout: Layout.Lobby '"
+						.. a.Model.Name
+						.. "' overlaps '"
+						.. manualAds[j].Model.Name
+						.. "'"
+				)
+			end
+		end
+	end
 	local out = BuildingPlan.lobby({
+		Blocked = manual,
 		KeepOut = { X0 = st.X0 - gap, X1 = st.X1 + gap, Z0 = st.Z0 - gap, Z1 = st.Z1 + gap },
 		Gap = cfg.LobbyGap,
 		Corner = corner,
 		East = fp(1),
 		South = fp(2),
 	})
-	local placed: { [number]: boolean } = {}
 	local function put(i: number, pl: BuildingPlan.Placement?)
 		local info = infos[i]
 		if pl and info then

@@ -3,7 +3,7 @@
 # Sourcemaps and builds both places (lobby is default.project.json).
 set -e
 export PATH="$HOME/bin:$PATH"
-stylua src tests
+stylua src tests tools
 analyze() {
 	local map="$1"
 	shift
@@ -15,6 +15,10 @@ analyze() {
 		exit 1
 	fi
 }
+# Regenerate the static Studio placement guides (deterministic; diff shows if Config changed).
+if command -v lune >/dev/null 2>&1; then
+	lune run tools/gen-guides > /dev/null
+fi
 rojo sourcemap default.project.json -o sourcemap.json
 # Raid server scripts are not in the lobby sourcemap; modules are (in-place fallback).
 analyze sourcemap.json src/lobby src/shared src/raid/modules

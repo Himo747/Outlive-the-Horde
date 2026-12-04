@@ -56,6 +56,36 @@ function BuildingPlan.isDoorName(name: string): boolean
 		or string.find(n, "entry", 1, true) ~= nil
 end
 
+-- Same building, ignoring copies: "House A (Interior) 2" and "house_a (interior)" match.
+function BuildingPlan.baseName(name: string): string
+	local n = BuildingPlan.normName(name)
+	local upto = string.match(n, "^(.-%(interior%))")
+	if upto then
+		return upto
+	end
+	return (string.gsub(n, "%s*#?%d+$", ""))
+end
+
+export type YawItem = { Yaw: number, W: number }
+
+-- The yaw (radians, -45..45 degrees) the walls of a building run at, from its parts' own
+-- yaws weighted by size. Only the angle modulo 90 degrees matters for axis-aligned probes.
+function BuildingPlan.dominantYaw(items: { YawItem }): number
+	local sn, cs = 0, 0
+	for _, it in items do
+		sn += it.W * math.sin(4 * it.Yaw)
+		cs += it.W * math.cos(4 * it.Yaw)
+	end
+	if math.abs(sn) < 1e-9 and math.abs(cs) < 1e-9 then
+		return 0
+	end
+	local yaw = math.atan2(sn, cs) / 4
+	if math.abs(yaw) < math.rad(0.5) then
+		return 0
+	end
+	return yaw
+end
+
 -- ── Geometry ──
 
 function BuildingPlan.rot(x: number, z: number, yaw: number): (number, number)
@@ -582,6 +612,7 @@ end
 export type LobbyInput = {
 	KeepOut: Rect, -- stations + spawn + a walking gap; buildings start at its edge
 	Gap: number, -- min clear gap between two lobby buildings
+	Blocked: { OBB }?, -- buildings already placed by hand: auto ones stay clear of them
 	Corner: { SX: number, SZ: number, Notch: Notch?, Yaw: number? }?, -- Lobby Building 3 (L)
 	East: Footprint?, -- Lobby Building 1
 	South: Footprint?, -- Lobby Building 2
@@ -612,6 +643,12 @@ function BuildingPlan.lobby(i: LobbyInput): LobbyOut
 		out.Bounds.X1 = math.max(out.Bounds.X1, b.X + ex)
 		out.Bounds.Z0 = math.min(out.Bounds.Z0, b.Z - ez)
 		out.Bounds.Z1 = math.max(out.Bounds.Z1, b.Z + ez)
+	end
+	local blocked = i.Blocked
+	if blocked then
+		for _, b in blocked do
+			add(b)
+		end
 	end
 	local corner = i.Corner
 	if corner then

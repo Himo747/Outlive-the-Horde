@@ -126,7 +126,10 @@ local Config = {
 	-- Luke's building models, found by name under ReplicatedStorage/ServerStorage.Assets
 	-- (any subfolder except Foliage). World studs; his models are not run through World.Scale.
 	Buildings = {
-		RaidMax = 18, -- total raid buildings; every distinct "(interior)" model gets a spot first
+		-- Buildings you drag into Workspace.Layout.Raid are used in place. true: the server also
+		-- auto-places the "(interior)" models you did not place, around yours. false: only yours.
+		RaidAutoFill = true,
+		RaidMax = 18, -- total raid buildings (yours included); every distinct "(interior)" model gets a spot first
 		AllowRepeats = true, -- fill leftover road frontage with repeats (different yaw/side)
 		Setback = 5, -- road edge to building front
 		Gap = 6, -- min clear gap between two buildings

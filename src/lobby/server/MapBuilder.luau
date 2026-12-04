@@ -220,22 +220,25 @@ function MapBuilder.build(parent: Instance)
 	local blocks = Instance.new("Folder")
 	blocks.Name = "Blocks"
 	blocks.Parent = root
-	if not found.Lobby[3] then
+	-- Buildings Luke placed in Workspace.Layout.Lobby count as present (matched by name).
+	if not found.Lobby[3] and not found.LayoutLobby[3] then
 		warn(
 			"[ZE] Buildings: 'Lobby Building 3' not found; using the generated north + west blocks"
 		)
 		panelBlock(blocks, "NorthBlock", 0, -62, 90, 18, 0)
 		panelBlock(blocks, "WestBlock", -70, 0, 70, 16, math.pi / 2)
 	end
-	if not found.Lobby[1] then
+	if not found.Lobby[1] and not found.LayoutLobby[1] then
 		warn("[ZE] Buildings: 'Lobby Building 1' not found; using the generated east block")
 		panelBlock(blocks, "EastBlock", 72, 8, 60, 16, math.pi / 2)
 	end
-	if not found.Lobby[2] then
+	if not found.Lobby[2] and not found.LayoutLobby[2] then
 		warn("[ZE] Buildings: 'Lobby Building 2' not found; using the generated south block")
 		panelBlock(blocks, "SouthBlock", 10, 70, 70, 16, 0)
 	end
 
+	-- Station spots below are mirrored by LayoutGuides.LobbyStations (the Studio placement
+	-- guides). Move one here and move it there too, then run tools/gen-guides.
 	-- Stash cage
 	local stash = box(root, "StashCage", -22, 2, -6, 8, 4, 6, C.Metal, Enum.Material.DiamondPlate)
 	stash:AddTag(Config.Tags.Stash)

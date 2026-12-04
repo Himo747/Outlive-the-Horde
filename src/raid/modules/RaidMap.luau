@@ -331,7 +331,8 @@ function RaidMap.build(
 	root.Name = "Raid"
 	root.Parent = parent
 	local found = BuildingService.discover("raid")
-	local usePack = #found.Interiors > 0
+	-- Hand-placed Layout.Raid buildings count as the pack even with no Assets models.
+	local usePack = #found.Interiors > 0 or #found.LayoutRaid > 0
 	if not usePack then
 		warn("[ZE] Buildings: no '(interior)' models under Assets; using the greybox houses")
 	end

@@ -14,12 +14,16 @@ local DoorService = require(script.Parent.RaidModules.DoorService)
 local LootService = require(script.Parent.RaidModules.LootService)
 local ZombieService = require(script.Parent.RaidModules.ZombieService)
 local InventoryService = require(script.Parent.RaidModules.InventoryService)
+local LayoutService = require(script.Parent.RaidModules.LayoutService)
 local RaidService = require(script.Parent.RaidModules.RaidService)
 local SessionStore = require(script.Parent.RaidModules.SessionStore)
 
 for _, name in Config.Remotes :: { [string]: string } do
 	Remotes.get(name)
 end
+
+-- The edit-mode placement guides (Workspace.Layout.Guides) are Studio-only.
+LayoutService.hideGuides()
 
 local function hintRaidId(player: Player): string?
 	local ok, data = pcall(function()

@@ -90,4 +90,17 @@ function RaidLayout.inside(x: number, z: number): boolean
 	return x >= s.X0 and x <= s.X1 and z >= s.Z0 and z <= s.Z1
 end
 
+-- The two cross roads as world-stud rectangles relative to the raid origin. Mirrors the
+-- RoadX / RoadZ parts in RaidMap (length = map size minus 20, width 16, both authored studs).
+function RaidLayout.roadRects(scale: number): { Rect }
+	local s = RaidLayout.Size
+	local halfX = (s.X1 - s.X0 - 20) / 2 * scale
+	local halfZ = (s.Z1 - s.Z0 - 20) / 2 * scale
+	local w = 8 * scale
+	return {
+		{ X0 = -halfX, X1 = halfX, Z0 = -w, Z1 = w },
+		{ X0 = -w, X1 = w, Z0 = -halfZ, Z1 = halfZ },
+	}
+end
+
 return table.freeze(RaidLayout)
