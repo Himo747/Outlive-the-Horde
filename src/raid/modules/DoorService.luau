@@ -18,6 +18,11 @@ type Door = {
 	Open: boolean,
 	Busy: boolean,
 	BashAt: number?,
+	-- Every part of the door in the hinge's frame while closed. Captured on first use so a
+	-- ScaleTo after tagging doesn't leave stale offsets. Hand-built doors have one part (the
+	-- leaf); converted pack doors can have several (panel, handle, ...).
+	Rel: { { Part: BasePart, Cf: CFrame } }?,
+	HingeCf: CFrame?,
 }
 
 local doors: { [Model]: Door } = {}
@@ -30,15 +35,6 @@ local function leafOf(model: Model): (BasePart?, BasePart?)
 		return leaf, hinge
 	end
 	return nil, nil
-end
-
-local function closedCf(hinge: BasePart, leaf: BasePart): CFrame
-	return hinge.CFrame * CFrame.new(leaf.Size.X / 2, 0, 0)
-end
-
-local function openCf(hinge: BasePart, leaf: BasePart): CFrame
-	local angle = math.rad(-Config.Door.OpenAngle)
-	return hinge.CFrame * CFrame.Angles(0, angle, 0) * CFrame.new(leaf.Size.X / 2, 0, 0)
 end
 
 local function play(leaf: BasePart, bash: boolean)
@@ -62,6 +58,8 @@ local function ensure(model: Model): Door?
 		Open = leaf:GetAttribute("ZE_Open") == true,
 		Busy = false,
 		BashAt = nil,
+		Rel = nil,
+		HingeCf = nil,
 	}
 	doors[model] = door
 	if not leaf:FindFirstChildOfClass("ProximityPrompt") then
@@ -77,22 +75,57 @@ local function ensure(model: Model): Door?
 	return door
 end
 
+local function capture(door: Door)
+	if door.Rel then
+		return
+	end
+	local hingeCf = door.Hinge.CFrame
+	local rel = {}
+	for _, d in door.Model:GetDescendants() do
+		if d:IsA("BasePart") and d ~= door.Hinge then
+			table.insert(rel, { Part = d, Cf = hingeCf:ToObjectSpace(d.CFrame) })
+		end
+	end
+	door.HingeCf = hingeCf
+	door.Rel = rel
+end
+
+-- t = 0 closed, 1 fully open. The leaf swings about the hinge's Y axis.
+local function pose(door: Door, t: number)
+	local hingeCf = door.HingeCf
+	local rel = door.Rel
+	if not hingeCf or not rel then
+		return
+	end
+	local swing = hingeCf * CFrame.Angles(0, math.rad(-Config.Door.OpenAngle) * t, 0)
+	for _, r in rel do
+		r.Part.CFrame = swing * r.Cf
+	end
+end
+
 function DoorService.setOpen(model: Model, wantOpen: boolean, bash: boolean?)
 	local door = ensure(model)
 	if not door or door.Busy or door.Open == wantOpen then
 		return
 	end
+	capture(door)
 	door.Busy = true
 	door.BashAt = nil
-	local target = if wantOpen
-		then openCf(door.Hinge, door.Leaf)
-		else closedCf(door.Hinge, door.Leaf)
+	local alpha = Instance.new("NumberValue")
+	alpha.Name = "DoorSwing"
+	alpha.Value = if wantOpen then 0 else 1
+	alpha.Parent = door.Model
+	alpha.Changed:Connect(function(v: number)
+		pose(door, v)
+	end)
 	local info =
 		TweenInfo.new(Config.Door.SwingSeconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	local tween = TweenService:Create(door.Leaf, info, { CFrame = target })
+	local tween = TweenService:Create(alpha, info, { Value = if wantOpen then 1 else 0 })
 	play(door.Leaf, bash == true)
 	tween:Play()
 	tween.Completed:Once(function()
+		pose(door, if wantOpen then 1 else 0)
+		alpha:Destroy()
 		door.Open = wantOpen
 		door.Busy = false
 		door.Leaf:SetAttribute("ZE_Open", wantOpen)

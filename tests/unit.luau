@@ -1432,38 +1432,82 @@ do
 		"buildings: L elbow yaw (notch -X+Z -> NW corner) is 90",
 		math.abs(BuildingPlan.elbowYaw(-1, 1, -1, -1) - math.pi / 2) < 1e-9
 	)
-	local lpts = {}
-	for x = -18, 18, 4 do
-		for z = -18, 18, 4 do
-			if not (x > 0 and z > 0) then
-				table.insert(lpts, { X = x, Z = z })
+	-- Footprint grid -> the L's notch.
+	local function lgrid(
+		nx: number,
+		nz: number,
+		notchX: number,
+		notchZ: number,
+		qx: number,
+		qz: number
+	)
+		local occ = {}
+		for i = 1, nx do
+			occ[i] = {}
+			for j = 1, nz do
+				local inX = if qx > 0 then i > nx - notchX else i <= notchX
+				local inZ = if qz > 0 then j > nz - notchZ else j <= notchZ
+				occ[i][j] = not (inX and inZ)
 			end
 		end
+		return occ
 	end
-	local qx, qz = BuildingPlan.emptyQuadrant(lpts)
-	check("buildings: emptyQuadrant finds the L notch", qx == 1 and qz == 1)
-	local square = {}
-	for x = -20, 20, 4 do
-		for z = -20, 20, 4 do
-			table.insert(square, { X = x, Z = z })
+	local nt = BuildingPlan.notch(lgrid(20, 20, 10, 10, 1, 1), 20, 20, 80, 80, 0.12)
+	check(
+		"buildings: notch finds the L's empty corner and its size",
+		nt ~= nil
+			and nt.QX == 1
+			and nt.QZ == 1
+			and math.abs(nt.W - 40) < 1e-9
+			and math.abs(nt.D - 40) < 1e-9
+	)
+	local nt2 = BuildingPlan.notch(lgrid(20, 20, 8, 12, -1, 1), 20, 20, 80, 80, 0.12)
+	check(
+		"buildings: notch works for another corner and a non-square notch",
+		nt2 ~= nil and nt2.QX == -1 and nt2.QZ == 1 and math.abs(nt2.W - 32) < 1e-9
+	)
+	local full = {}
+	for i = 1, 10 do
+		full[i] = {}
+		for j = 1, 10 do
+			full[i][j] = true
 		end
 	end
-	check("buildings: a square has no notch", (BuildingPlan.emptyQuadrant(square)) == nil)
-	local keep = Config.Buildings.LobbyKeepOut
+	check(
+		"buildings: a solid block has no notch",
+		BuildingPlan.notch(full, 10, 10, 40, 40, 0.12) == nil
+	)
+
+	-- Lobby layout: buildings hug the courtyard keep-out, the L's inner corner on its corner.
+	local st = Config.Buildings.LobbyStations
+	local gap = Config.Buildings.LobbyStationGap
+	local keep = { X0 = st.X0 - gap, X1 = st.X1 + gap, Z0 = st.Z0 - gap, Z1 = st.Z1 + gap }
 	local lob = BuildingPlan.lobby({
-		Half = 135,
-		Inset = 3,
-		Gap = 6,
 		KeepOut = keep,
-		Corner = { SX = 80, SZ = 80, Yaw = 0 },
-		East = { Id = "Lobby Building 1", SX = 60, SZ = 24, Front = "-Z" },
+		Gap = 6,
+		Corner = {
+			SX = 80,
+			SZ = 80,
+			Notch = { QX = 1, QZ = 1, W = 50, D = 50, Frac = 0.39 },
+		},
+		East = { Id = "Lobby Building 1", SX = 24, SZ = 60, Front = "+X" },
 		South = { Id = "Lobby Building 2", SX = 70, SZ = 24, Front = "-Z" },
 	})
 	local c, e, so = lob.Corner, lob.East, lob.South
 	check("buildings: lobby places all three", c ~= nil and e ~= nil and so ~= nil)
 	if c and e and so then
-		check("buildings: the L sits in the north-west corner", c.X < 0 and c.Z < 0)
-		check("buildings: building 1 on the east side, 2 on the south side", e.X > 60 and so.Z > 60)
+		check(
+			"buildings: the L's inner corner sits on the keep-out's north-west corner",
+			math.abs(c.X - (keep.X0 + 10)) < 1e-6 and math.abs(c.Z - (keep.Z0 + 10)) < 1e-6
+		)
+		check(
+			"buildings: the L's wings run along the north and west edges",
+			c.X < keep.X0 + 60 and c.Z < keep.Z0 + 60
+		)
+		check(
+			"buildings: building 1 east of the courtyard, 2 south of it",
+			e.Box.X - e.Box.HX >= keep.X1 - 1e-6 and so.Box.Z - so.Box.HZ >= keep.Z1 - 1e-6
+		)
 		check(
 			"buildings: lobby buildings do not overlap",
 			not BuildingPlan.overlap(c.Box, e.Box, 0)
@@ -1471,27 +1515,216 @@ do
 				and not BuildingPlan.overlap(e.Box, so.Box, 0)
 		)
 		check(
-			"buildings: stations stay clear of lobby buildings",
-			not BuildingPlan.hitsRect(c.Box, keep, 0)
+			"buildings: east and south blocks stay within ~25 studs of the stations",
+			BuildingPlan.hitsRect(e.Box, keep, 6)
+				and BuildingPlan.hitsRect(so.Box, keep, 6)
 				and not BuildingPlan.hitsRect(e.Box, keep, 0)
 				and not BuildingPlan.hitsRect(so.Box, keep, 0)
 		)
-		local fx1, fz1 = BuildingPlan.rot(0, -1, e.Yaw)
+		-- Door side "+X" must end up pointing west (toward the courtyard) on the east block.
+		local fx1, fz1 = BuildingPlan.rot(1, 0, e.Yaw)
 		check("buildings: building 1 faces the courtyard", fx1 < -0.99 and math.abs(fz1) < 1e-6)
+		local fx2, fz2 = BuildingPlan.rot(0, -1, so.Yaw)
+		check("buildings: building 2 faces the courtyard", fz2 < -0.99 and math.abs(fx2) < 1e-6)
+		check(
+			"buildings: the lobby lot is far smaller than the old 270 stud field",
+			(lob.Bounds.X1 - lob.Bounds.X0) < 270 and (lob.Bounds.Z1 - lob.Bounds.Z0) < 270
+		)
 	end
-	local big = BuildingPlan.lobby({
-		Half = 135,
-		Inset = 3,
-		Gap = 6,
+	local flipped = BuildingPlan.lobby({
 		KeepOut = keep,
-		Corner = { SX = 150, SZ = 150, Yaw = 0 },
+		Gap = 6,
+		Corner = { SX = 80, SZ = 80, Notch = { QX = -1, QZ = 1, W = 50, D = 50, Frac = 0.39 } },
+	})
+	local fc = flipped.Corner :: any
+	check(
+		"buildings: an L opening the other way is turned so its elbow is north-west",
+		math.abs(fc.Yaw - math.pi / 2) < 1e-9
+			and math.abs(fc.X - (keep.X0 + 10)) < 1e-6
+			and math.abs(fc.Z - (keep.Z0 + 10)) < 1e-6
+	)
+	local blocked = BuildingPlan.lobby({
+		KeepOut = keep,
+		Gap = 6,
+		Corner = { SX = 200, SZ = 200, Notch = { QX = 1, QZ = 1, W = 120, D = 120, Frac = 0.36 } },
+		East = { Id = "Lobby Building 1", SX = 24, SZ = 60, Front = "-Z" },
 	})
 	check(
-		"buildings: an oversized L pushes out and widens the lot",
-		big.Half > 135
-			and big.Corner ~= nil
-			and not BuildingPlan.hitsRect((big.Corner :: any).Box, keep, 0)
+		"buildings: the east block slides clear of a big L",
+		blocked.East ~= nil
+			and blocked.Corner ~= nil
+			and not BuildingPlan.overlap((blocked.East :: any).Box, (blocked.Corner :: any).Box, 0)
 	)
+
+	-- Which facade is the front: doors, then doorway openings, then windows/yard, then length.
+	local function sc(d: number, o: number, w: number, len: number)
+		return { Doors = d, Openings = o, Detail = w, Length = len }
+	end
+	local side1, why1 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 0, 0, 16),
+		["+Z"] = sc(0, 0, 0, 16),
+		["+X"] = sc(0, 0, 60, 60),
+		["-X"] = sc(0, 0, 40, 60),
+	}, "-Z")
+	check(
+		"buildings: a slab's front is a long side, the one with more details",
+		side1 == "+X" and why1 == "most windows/balconies/yard details"
+	)
+	local side2, why2 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 0, 0, 16),
+		["+Z"] = sc(0, 0, 0, 16),
+		["+X"] = sc(0, 0, 0, 60),
+		["-X"] = sc(0, 0, 0, 60),
+	}, "-Z")
+	check(
+		"buildings: a plain slab picks a long side",
+		(side2 == "+X" or side2 == "-X") and why2 == "longest facade"
+	)
+	local side3, why3 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 0, 0, 60),
+		["+Z"] = sc(0, 0, 0, 60),
+		["+X"] = sc(0, 0, 0, 16),
+		["-X"] = sc(0, 0, 0, 16),
+	}, "-Z")
+	check("buildings: a tie keeps the default side", side3 == "-Z" and why3 == "longest facade")
+	local side6, why6 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 0, 0, 30),
+		["+Z"] = sc(0, 0, 0, 30),
+		["+X"] = sc(0, 0, 0, 30),
+		["-X"] = sc(0, 0, 0, 30),
+	}, "+X")
+	check(
+		"buildings: a perfect tie keeps the default",
+		side6 == "+X" and why6 == "tie, kept default"
+	)
+	local side4, why4 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 0, 90, 60),
+		["+Z"] = sc(0, 1, 5, 60),
+		["+X"] = sc(0, 0, 0, 16),
+		["-X"] = sc(0, 0, 0, 16),
+	}, "-Z")
+	check(
+		"buildings: a detected doorway beats window counts",
+		side4 == "+Z" and why4 == "doorway openings"
+	)
+	local side5, why5 = BuildingPlan.frontSide({
+		["-Z"] = sc(0, 3, 90, 60),
+		["+Z"] = sc(1, 0, 0, 16),
+		["+X"] = sc(0, 0, 0, 16),
+		["-X"] = sc(0, 0, 0, 16),
+	}, "-Z")
+	check("buildings: a named door beats everything", side5 == "+Z" and why5 == "named door parts")
+
+	-- Doorways from a ray profile (distance to the first hit along a facade).
+	local function profile(n: number, wall: number, holes: { { number } })
+		local p = {}
+		for i = 1, n do
+			p[i] = wall
+		end
+		for _, h in holes do
+			for i = h[1], h[2] do
+				p[i] = h[3]
+			end
+		end
+		return p
+	end
+	local g1 = BuildingPlan.profileGaps(profile(80, 10, { { 30, 38, 22 } }), 0.75, 2.5, 8, 1.2)
+	check(
+		"buildings: a 4.5 stud deep gap in the wall is a doorway",
+		#g1 == 1 and g1[1].I0 == 30 and g1[1].I1 == 38 and g1[1].Wall == 10
+	)
+	local g2 = BuildingPlan.profileGaps(
+		profile(80, 10, { { 30, 36, 22 }, { 33, 33, 14 } }),
+		0.75,
+		2.5,
+		8,
+		1.2
+	)
+	check("buildings: furniture seen through the doorway doesn't split it", #g2 == 1)
+	check(
+		"buildings: a gap too narrow (window slit) is not a door",
+		#BuildingPlan.profileGaps(profile(80, 10, { { 30, 31, 22 } }), 0.75, 2.5, 8, 1.2) == 0
+	)
+	check(
+		"buildings: a gap too wide (courtyard, notch) is not a door",
+		#BuildingPlan.profileGaps(profile(80, 10, { { 20, 50, 22 } }), 0.75, 2.5, 8, 1.2) == 0
+	)
+	check(
+		"buildings: a gap that runs off the end of the facade is not a door",
+		#BuildingPlan.profileGaps(profile(80, 10, { { 75, 80, 22 } }), 0.75, 2.5, 8, 1.2) == 0
+	)
+	check(
+		"buildings: a shallow recess is not a door",
+		#BuildingPlan.profileGaps(profile(80, 10, { { 30, 38, 10.6 } }), 0.75, 2.5, 8, 1.2) == 0
+	)
+	local g5 = BuildingPlan.profileGaps(
+		profile(80, 10, { { 10, 60, 25 }, { 30, 36, 40 } }),
+		0.75,
+		2.5,
+		8,
+		1.2
+	)
+	check(
+		"buildings: a door inside the L's notch is found on the notch wall",
+		#g5 == 1 and g5[1].Wall == 25
+	)
+
+	-- Door shape/size and names.
+	local dh, dw, dt, dax = BuildingPlan.doorShape(0.3, 7, 4)
+	check(
+		"buildings: a leaf thin in X faces +/-X",
+		dh == 7 and dw == 4 and dt == 0.3 and dax == "X" and BuildingPlan.doorSized(dh, dw, dt)
+	)
+	local _, _, _, dax2 = BuildingPlan.doorShape(4, 7, 0.3)
+	check("buildings: a leaf thin in Z faces +/-Z", dax2 == "Z")
+	check("buildings: a whole wall is not door-sized", not BuildingPlan.doorSized(30, 60, 1))
+	check("buildings: a balcony slab is not door-sized", not BuildingPlan.doorSized(0.5, 8, 4))
+	check(
+		"buildings: door leaf names",
+		BuildingPlan.isDoorLeafName("Door")
+			and BuildingPlan.isDoorLeafName("Front Door 2")
+			and BuildingPlan.isDoorLeafName("EntranceDoor")
+			and not BuildingPlan.isDoorLeafName("DoorFrame")
+			and not BuildingPlan.isDoorLeafName("Doorway")
+			and not BuildingPlan.isDoorLeafName("Door Handle")
+			and not BuildingPlan.isDoorLeafName("Window")
+	)
+	local ax1, az1 = BuildingPlan.alongOf(0, 1)
+	local ax2, az2 = BuildingPlan.alongOf(1, 0)
+	check(
+		"buildings: along-axis is up x normal (right-handed, door swings out)",
+		ax1 == 1 and az1 == 0 and ax2 == 0 and az2 == -1
+	)
+
+	-- Level with the ground.
+	check(
+		"buildings: no doorway keeps the lowest part as the base",
+		BuildingPlan.baseLevel(-15, {}, 3) == -15
+	)
+	check(
+		"buildings: a threshold 2 studs above the lowest part becomes ground level",
+		math.abs(BuildingPlan.baseLevel(-15, { -13, -13 }, 3) - -13.05) < 1e-9
+	)
+	check(
+		"buildings: a threshold at the bottom changes nothing",
+		BuildingPlan.baseLevel(-15, { -14.95 }, 3) == -15
+	)
+	check(
+		"buildings: a threshold far above (balcony, upper floor) is ignored",
+		BuildingPlan.baseLevel(-15, { -9 }, 3) == -15
+	)
+	local gt, fill = BuildingPlan.groundTarget({ 1.5, 1.5, 1.5, 9, 1.5 }, false)
+	check(
+		"buildings: flat ground uses the median, ignoring a stray high hit",
+		gt == 1.5 and not fill
+	)
+	local gt2, fill2, glo, ghi = BuildingPlan.groundTarget({ 0, 1, 3, 2 }, true)
+	check(
+		"buildings: uneven terrain fills up to the high point",
+		gt2 == 3 and fill2 and glo == 0 and ghi == 3
+	)
+	local _, fill3 = BuildingPlan.groundTarget({ 1, 1.2 }, true)
+	check("buildings: nearly flat terrain needs no fill", not fill3)
 
 	-- Crate counts follow interior floor area.
 	check("buildings: no interior, no crates", BuildingPlan.crateCount(0, 120, 1, 8, 0.5) == 0)

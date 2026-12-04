@@ -311,31 +311,254 @@ function BuildingPlan.frontage(
 	return out, skipped
 end
 
--- ── Lobby: three buildings, the L in the north-west corner ──
+-- ── Front, doorways, footprint ──
 
--- Points are sample positions of the building's parts relative to its bbox centre
--- (local axes). Returns the sign of the emptiest quadrant (the inside of the L),
--- or nil when no quadrant is clearly emptier than the others.
-function BuildingPlan.emptyQuadrant(points: { Point2 }): (number?, number?)
-	local counts: { [string]: number } = { pp = 0, pn = 0, np = 0, nn = 0 }
-	for _, p in points do
-		local key = (if p.X >= 0 then "p" else "n") .. (if p.Z >= 0 then "p" else "n")
-		counts[key] += 1
-	end
-	local minKey, minN, maxN = "pp", math.huge, 0
-	for key, n in counts do
-		if n < minN then
-			minKey, minN = key, n
+local SIDE_ORDER: { Side } = { "-Z", "+Z", "+X", "-X" }
+
+export type SideScore = { Doors: number, Openings: number, Detail: number, Length: number }
+export type Notch = { QX: number, QZ: number, W: number, D: number, Frac: number }
+export type Gap = { I0: number, I1: number, Wall: number }
+
+function BuildingPlan.isDetailName(name: string): boolean
+	local n = BuildingPlan.normName(name)
+	for _, key in { "balcon", "porch", "canopy", "awning", "stair", "step", "entr", "window" } do
+		if string.find(n, key, 1, true) then
+			return true
 		end
-		maxN = math.max(maxN, n)
 	end
-	if maxN == 0 or minN > maxN * 0.4 then
-		return nil, nil
-	end
-	local qx = if string.sub(minKey, 1, 1) == "p" then 1 else -1
-	local qz = if string.sub(minKey, 2, 2) == "p" then 1 else -1
-	return qx, qz
+	return false
 end
+
+-- A name that is the door leaf itself (not its frame, handle, mat, ...).
+function BuildingPlan.isDoorLeafName(name: string): boolean
+	if not BuildingPlan.isDoorName(name) then
+		return false
+	end
+	local n = BuildingPlan.normName(name)
+	for _, bad in
+		{
+			"frame",
+			"handle",
+			"knob",
+			"mat",
+			"step",
+			"stair",
+			"lock",
+			"hinge",
+			"jamb",
+			"trim",
+			"window",
+			"glass",
+			"arch",
+			"sign",
+			"bell",
+			"doorway",
+			"light",
+			"lamp",
+			"canopy",
+			"porch",
+		}
+	do
+		if string.find(n, bad, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+-- Picks the facade that should face the street / courtyard. Named door parts beat
+-- ray-detected doorways, which beat window/balcony/yard clutter, which beats length.
+-- Ties keep `default` when it is among the best.
+function BuildingPlan.frontSide(scores: { [string]: SideScore }, default: Side): (Side, string)
+	local order: { Side } = { default }
+	for _, sd in SIDE_ORDER do
+		table.insert(order, sd)
+	end
+	local function total(s: SideScore): number
+		return s.Doors * 10000 + s.Openings * 1000 + s.Detail * 3 + s.Length
+	end
+	local best: Side = default
+	local bestT = -math.huge
+	for _, side in order do
+		local s = scores[side]
+		if s and total(s) > bestT + 1e-6 then
+			best, bestT = side :: Side, total(s)
+		end
+	end
+	-- The best side that is strictly worse decides what to call the reason.
+	local runner: SideScore = { Doors = 0, Openings = 0, Detail = 0, Length = 0 }
+	local runnerT = -math.huge
+	local anyWorse = false
+	for _, side in order do
+		local s = scores[side]
+		if s and total(s) < bestT - 1e-6 and total(s) > runnerT then
+			runner, runnerT = s, total(s)
+			anyWorse = true
+		end
+	end
+	local b = scores[best]
+	local reason = "tie, kept default"
+	if b and anyWorse then
+		if b.Doors > runner.Doors then
+			reason = "named door parts"
+		elseif b.Openings > runner.Openings then
+			reason = "doorway openings"
+		elseif b.Detail > runner.Detail then
+			reason = "most windows/balconies/yard details"
+		elseif b.Length > runner.Length then
+			reason = "longest facade"
+		end
+	end
+	return best, reason
+end
+
+-- Doorways from a horizontal ray profile swept along one facade. profile[i] is how far
+-- the ray travelled before hitting something. A doorway is a short run that is deeper
+-- than the wall on both sides (recess or open hole), ending back on the same plane.
+function BuildingPlan.profileGaps(
+	profile: { number },
+	step: number,
+	minW: number,
+	maxW: number,
+	depth: number
+): { Gap }
+	local out: { Gap } = {}
+	local n = #profile
+	local i = 2
+	while i <= n do
+		if profile[i] - profile[i - 1] >= depth then
+			local level = profile[i - 1]
+			local j = i
+			while j <= n and profile[j] >= level + depth * 0.8 do
+				j += 1
+			end
+			local took = false
+			if j <= n and math.abs(profile[j] - level) <= 1 then
+				local w = (j - i) * step
+				if w >= minW and w <= maxW then
+					table.insert(out, { I0 = i, I1 = j - 1, Wall = math.min(level, profile[j]) })
+					took = true
+				end
+			end
+			-- A run that is too wide (an L's notch) may hold a doorway of its own.
+			i = if took then j else i + 1
+		else
+			i += 1
+		end
+	end
+	return out
+end
+
+-- Footprint grid (occ[i][j], i along +X, j along +Z, cells of sx/nx by sz/nz). Finds the
+-- biggest empty rectangle anchored at one bbox corner: the inside of an L.
+function BuildingPlan.notch(
+	occ: { { boolean } },
+	nx: number,
+	nz: number,
+	sx: number,
+	sz: number,
+	minFrac: number
+): Notch?
+	if nx < 2 or nz < 2 then
+		return nil
+	end
+	local cw, ch = sx / nx, sz / nz
+	local best: Notch? = nil
+	local bestCells = 0
+	for _, qx in { -1, 1 } do
+		for _, qz in { -1, 1 } do
+			local minH = nz
+			for k = 1, nx do
+				local i = if qx < 0 then k else nx - k + 1
+				local h = 0
+				for m = 1, nz do
+					local j = if qz < 0 then m else nz - m + 1
+					if occ[i][j] then
+						break
+					end
+					h += 1
+				end
+				minH = math.min(minH, h)
+				if minH == 0 then
+					break
+				end
+				if k * minH > bestCells then
+					bestCells = k * minH
+					best = {
+						QX = qx,
+						QZ = qz,
+						W = k * cw,
+						D = minH * ch,
+						Frac = bestCells / (nx * nz),
+					}
+				end
+			end
+		end
+	end
+	if best and best.Frac >= minFrac and best.Frac <= 0.7 then
+		return best
+	end
+	return nil
+end
+
+-- Door-shaped bounding box (world axes): returns height, width, thickness and which
+-- horizontal axis is the thin one ("X" means the door faces +/-X).
+function BuildingPlan.doorShape(
+	sx: number,
+	sy: number,
+	sz: number
+): (number, number, number, string)
+	if sx < sz then
+		return sy, sz, sx, "X"
+	end
+	return sy, sx, sz, "Z"
+end
+
+function BuildingPlan.doorSized(h: number, w: number, t: number): boolean
+	return h >= 5 and h <= 12 and w >= 2 and w <= 9 and t <= 2 and t <= w * 0.6
+end
+
+-- Direction along the door leaf for an outward normal (up x n), as (x, z).
+function BuildingPlan.alongOf(nx: number, nz: number): (number, number)
+	return nz, -nx
+end
+
+-- Y (relative to the bbox centre) that should sit on the ground. A foundation that hangs
+-- below the real floor is detected from doorway sills: when the door threshold is a little
+-- above the lowest part, the threshold becomes ground level.
+function BuildingPlan.baseLevel(bottom: number, sills: { number }, maxFoundation: number): number
+	if #sills == 0 then
+		return bottom
+	end
+	local s = table.clone(sills)
+	table.sort(s)
+	local med = s[math.ceil(#s / 2)]
+	local d = med - bottom
+	if d >= 0.25 and d <= maxFoundation then
+		return med - 0.05
+	end
+	return bottom
+end
+
+-- Ground height for a footprint from ray hits: the median, or the highest point when
+-- terrain is uneven (the caller fills terrain up to it). Also returns min and max.
+function BuildingPlan.groundTarget(
+	hits: { number },
+	terrain: boolean
+): (number, boolean, number, number)
+	if #hits == 0 then
+		return 0, false, 0, 0
+	end
+	local s = table.clone(hits)
+	table.sort(s)
+	local lo, hi = s[1], s[#s]
+	if terrain and hi - lo > 0.75 then
+		return hi, true, lo, hi
+	end
+	return s[math.ceil(#s / 2)], false, lo, hi
+end
+
+-- ── Lobby: three buildings framing the courtyard, the L in the north-west corner ──
 
 -- Yaw that puts the L's elbow (opposite its empty quadrant) at world corner (cx, cz).
 function BuildingPlan.elbowYaw(
@@ -357,11 +580,9 @@ function BuildingPlan.elbowYaw(
 end
 
 export type LobbyInput = {
-	Half: number, -- half size of the lobby lot (world studs)
-	Inset: number,
-	Gap: number,
-	KeepOut: Rect, -- stations and spawn stay clear
-	Corner: { SX: number, SZ: number, Yaw: number }?, -- Lobby Building 3 (L)
+	KeepOut: Rect, -- stations + spawn + a walking gap; buildings start at its edge
+	Gap: number, -- min clear gap between two lobby buildings
+	Corner: { SX: number, SZ: number, Notch: Notch?, Yaw: number? }?, -- Lobby Building 3 (L)
 	East: Footprint?, -- Lobby Building 1
 	South: Footprint?, -- Lobby Building 2
 }
@@ -369,22 +590,12 @@ export type LobbyOut = {
 	Corner: Placement?,
 	East: Placement?,
 	South: Placement?,
-	Half: number, -- lot half size needed to hold all three
+	Bounds: Rect, -- keep-out plus all three buildings (the lot is this plus a margin)
 }
 
-local function pushOut(box: OBB, nx: number, nz: number, keepOut: Rect, gap: number): OBB
-	local b = box
-	for _ = 1, 200 do
-		if not BuildingPlan.hitsRect(b, keepOut, gap) then
-			return b
-		end
-		b = BuildingPlan.box(b.X + nx * 2, b.Z + nz * 2, b.HX * 2, b.HZ * 2, b.Yaw)
-	end
-	return b
-end
-
 function BuildingPlan.lobby(i: LobbyInput): LobbyOut
-	local out: LobbyOut = { Half = i.Half }
+	local k = i.KeepOut
+	local out: LobbyOut = { Bounds = { X0 = k.X0, X1 = k.X1, Z0 = k.Z0, Z1 = k.Z1 } }
 	local placed: { OBB } = {}
 	local function clear(b: OBB): boolean
 		for _, p in placed do
@@ -394,55 +605,73 @@ function BuildingPlan.lobby(i: LobbyInput): LobbyOut
 		end
 		return true
 	end
+	local function add(b: OBB)
+		table.insert(placed, b)
+		local ex, ez = BuildingPlan.extents(b)
+		out.Bounds.X0 = math.min(out.Bounds.X0, b.X - ex)
+		out.Bounds.X1 = math.max(out.Bounds.X1, b.X + ex)
+		out.Bounds.Z0 = math.min(out.Bounds.Z0, b.Z - ez)
+		out.Bounds.Z1 = math.max(out.Bounds.Z1, b.Z + ez)
+	end
 	local corner = i.Corner
 	if corner then
-		local probe = BuildingPlan.box(0, 0, corner.SX, corner.SZ, corner.Yaw)
-		local ex, ez = BuildingPlan.extents(probe)
-		local b = BuildingPlan.box(
-			-i.Half + ex + i.Inset,
-			-i.Half + ez + i.Inset,
-			corner.SX,
-			corner.SZ,
-			corner.Yaw
-		)
-		b = pushOut(b, -0.7071, -0.7071, i.KeepOut, i.Gap)
-		table.insert(placed, b)
-		out.Corner = { Id = "Lobby Building 3", X = b.X, Z = b.Z, Yaw = b.Yaw, Box = b }
-	end
-	local function edge(
-		fp: Footprint,
-		nx: number,
-		nz: number,
-		slideX: number,
-		slideZ: number
-	): Placement
-		local yaw = BuildingPlan.yawToFace(fp.Front, -nx, -nz)
-		local probe = BuildingPlan.box(0, 0, fp.SX, fp.SZ, yaw)
-		local ex, ez = BuildingPlan.extents(probe)
-		local bx = if nx ~= 0 then nx * (i.Half - ex - i.Inset) else 0
-		local bz = if nz ~= 0 then nz * (i.Half - ez - i.Inset) else 0
-		local b = BuildingPlan.box(bx, bz, fp.SX, fp.SZ, yaw)
-		local step = 0
-		while not clear(b) and step < 400 do
-			step += 1
-			b = BuildingPlan.box(bx + slideX * step * 2, bz + slideZ * step * 2, fp.SX, fp.SZ, yaw)
+		local notch = corner.Notch
+		local forced = corner.Yaw
+		local yaw: number = if forced ~= nil
+			then forced
+			elseif notch then BuildingPlan.elbowYaw(notch.QX, notch.QZ, -1, -1)
+			else 0
+		-- The L's inside corner sits on the keep-out's north-west corner, so its two
+		-- wings run along the north and west edges of the courtyard.
+		local ex, ez = BuildingPlan.extents(BuildingPlan.box(0, 0, corner.SX, corner.SZ, yaw))
+		local dx, dz = ex, ez
+		if notch then
+			dx, dz = BuildingPlan.rot(
+				notch.QX * (corner.SX / 2 - notch.W),
+				notch.QZ * (corner.SZ / 2 - notch.D),
+				yaw
+			)
 		end
-		b = pushOut(b, nx, nz, i.KeepOut, i.Gap)
-		table.insert(placed, b)
+		local b = BuildingPlan.box(k.X0 - dx, k.Z0 - dz, corner.SX, corner.SZ, yaw)
+		add(b)
+		out.Corner = { Id = "Lobby Building 3", X = b.X, Z = b.Z, Yaw = yaw, Box = b }
+	end
+	-- East and south blocks: back to the courtyard keep-out, front toward its centre,
+	-- centred on the side, slid along it only if the L is in the way.
+	local function side(fp: Footprint, nx: number, nz: number): Placement
+		local yaw = BuildingPlan.yawToFace(fp.Front, -nx, -nz)
+		local ex, ez = BuildingPlan.extents(BuildingPlan.box(0, 0, fp.SX, fp.SZ, yaw))
+		local bx: number, bz: number = 0, 0
+		if nx ~= 0 then
+			bx = if nx > 0 then k.X1 + ex else k.X0 - ex
+			bz = (k.Z0 + k.Z1) / 2
+		else
+			bz = if nz > 0 then k.Z1 + ez else k.Z0 - ez
+			bx = (k.X0 + k.X1) / 2
+		end
+		local b = BuildingPlan.box(bx, bz, fp.SX, fp.SZ, yaw)
+		for n = 1, 200 do
+			if clear(b) then
+				break
+			end
+			local off = math.ceil(n / 2) * 2 * (if n % 2 == 1 then 1 else -1)
+			b = BuildingPlan.box(
+				bx + (if nx == 0 then off else 0),
+				bz + (if nx ~= 0 then off else 0),
+				fp.SX,
+				fp.SZ,
+				yaw
+			)
+		end
+		add(b)
 		return { Id = fp.Id, X = b.X, Z = b.Z, Yaw = yaw, Box = b }
 	end
 	if i.East then
-		out.East = edge(i.East, 1, 0, 0, 1) -- slide south, away from the north-west L
+		out.East = side(i.East, 1, 0)
 	end
 	if i.South then
-		out.South = edge(i.South, 0, 1, -1, 0) -- slide west, away from the east block
+		out.South = side(i.South, 0, 1)
 	end
-	local need = i.Half
-	for _, b in placed do
-		local ex, ez = BuildingPlan.extents(b)
-		need = math.max(need, math.abs(b.X) + ex + i.Inset, math.abs(b.Z) + ez + i.Inset)
-	end
-	out.Half = need
 	return out
 end
 

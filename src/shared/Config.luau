@@ -136,10 +136,27 @@ local Config = {
 		ExtractMargin = 14,
 		SpawnRadius = 14, -- player spawns stay outside buildings
 		ZombieSpawnRadius = 8,
-		LobbyInset = 3, -- lot edge to the back of a lobby building
-		LobbyGap = 6,
-		-- World-stud keep-out around the stash, kiosk, bench, queue pad, spawn, quartermaster.
-		LobbyKeepOut = { X0 = -66, X1 = 66, Z0 = -58, Z1 = 72 },
+		LobbyGap = 6, -- between two lobby buildings
+		-- World-stud box around the stash, kiosk, bench, queue pad, spawn and quartermaster.
+		-- The lobby buildings start LobbyStationGap studs outside it, so they frame the courtyard.
+		LobbyStations = { X0 = -40, X1 = 50, Z0 = -35, Z1 = 62 },
+		LobbyStationGap = 20,
+		LobbyLotMargin = 14, -- lot edge beyond the outside of the buildings
+		-- Doorway detection (ray probe on a copy of each model, in the model's own studs).
+		ProbeStep = 0.75, -- spacing of the horizontal rays along each facade
+		DoorRowA = 4.5, -- probe heights above the model's lowest part
+		DoorRowB = 6,
+		DoorMinW = 2.5,
+		DoorMaxW = 8,
+		DoorMinH = 5.5,
+		DoorMaxH = 11,
+		DoorsMax = 8, -- at most this many cut-in doors per model
+		DoorDepth = 1.2, -- how much deeper than the wall a gap must be
+		SillMax = 3.5, -- door threshold may be this far above the lowest part
+		FoundationMax = 3, -- a buried foundation up to this deep is sunk into the ground
+		DoorOutsideSlack = 4, -- an existing door this close to a gap counts as that doorway
+		GroundSamples = 5, -- NxN downward rays under each footprint
+		FillTerrain = true, -- raise uneven Terrain under a building to the highest ground point
 		-- Interior scan (runtime raycasts against the placed clone).
 		ScanStep = 3, -- grid spacing in studs
 		MinClearance = 6.5, -- floor-to-ceiling, so table tops don't count as floor
@@ -154,7 +171,7 @@ local Config = {
 	-- Ground look. Parts use Grass material with this colour; terrain Grass is tinted too.
 	Ground = {
 		GrassColor = { 38, 58, 30 }, -- dark green; RGB 0-255
-		LobbyGrass = true, -- false keeps the concrete courtyard
+		LobbyGrass = false, -- true paints the lobby lot grass too; false keeps the grey courtyard
 		Snow = false, -- the old white dusting layer on top of the ground
 	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.

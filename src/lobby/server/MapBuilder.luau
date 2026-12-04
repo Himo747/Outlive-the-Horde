@@ -193,7 +193,7 @@ function MapBuilder.build(parent: Instance)
 	root.Name = "Lobby"
 	root.Parent = parent
 
-	-- Lot (dark grass by default; see Config.Ground) + optional snow dusting
+	-- Lot: grey concrete courtyard (Config.Ground.LobbyGrass paints it grass instead)
 	local grass = Config.Ground.GrassColor
 	local lot = if Config.Ground.LobbyGrass
 		then box(
@@ -213,12 +213,6 @@ function MapBuilder.build(parent: Instance)
 		box(root, "SnowEdge", 0, 0.52, 0, 200, 0.1, 200, C.Snow, Enum.Material.Snow).CanCollide =
 			false
 	end
-	pcall(function()
-		workspace.Terrain:SetMaterialColor(
-			Enum.Material.Grass,
-			Color3.fromRGB(grass[1], grass[2], grass[3])
-		)
-	end)
 
 	-- Luke's three lobby buildings replace the generated panel blocks. Any that are
 	-- missing fall back to the old block(s) on that side, with a warning.
@@ -333,12 +327,48 @@ function MapBuilder.build(parent: Instance)
 	root.WorldPivot = CFrame.new()
 	root:ScaleTo(Config.World.Scale)
 
-	-- Full-size pack buildings go in after ScaleTo, on the lot top, around the courtyard.
-	local _placed, half = BuildingService.placeLobby(blocks, Config.world(1), found)
-	if half > Config.world(90) + 0.5 then
-		local side = half * 2 + 8
-		lot.Size = Vector3.new(side, lot.Size.Y, side)
-		print(("[ZE] Buildings: lobby lot widened to %.0f studs to fit the buildings"):format(side))
+	-- Full-size pack buildings go in after ScaleTo, on the lot top, framing the courtyard.
+	local placed, area = BuildingService.placeLobby(blocks, Config.world(1), found)
+	local margin = Config.Buildings.LobbyLotMargin
+	local x0, x1 = area.X0 - margin, area.X1 + margin
+	local z0, z1 = area.Z0 - margin, area.Z1 + margin
+	local complete = placed[1] == true and placed[2] == true and placed[3] == true
+	if not complete then
+		-- Some generated blocks remain at their old spots: never shrink below the old lot.
+		local half = Config.world(90)
+		x0, x1 = math.min(x0, -half), math.max(x1, half)
+		z0, z1 = math.min(z0, -half), math.max(z1, half)
+	end
+	lot.Size = Vector3.new(x1 - x0, lot.Size.Y, z1 - z0)
+	lot.CFrame = CFrame.new((x0 + x1) / 2, lot.Position.Y, (z0 + z1) / 2)
+	print(
+		("[ZE] Lobby lot %.0f x %.0f studs (courtyard keep-out plus buildings plus %d margin)"):format(
+			x1 - x0,
+			z1 - z0,
+			margin
+		)
+	)
+	if complete then
+		-- The lot is smaller than the old field, so wall its edge: nobody walks off into the void.
+		local top = lot.Position.Y + lot.Size.Y / 2
+		local cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+		local walls: { { Name: string, X: number, Z: number, SX: number, SZ: number } } = {
+			{ Name = "LotWallW", X = x0 - 1, Z = cz, SX = 2, SZ = z1 - z0 + 4 },
+			{ Name = "LotWallE", X = x1 + 1, Z = cz, SX = 2, SZ = z1 - z0 + 4 },
+			{ Name = "LotWallN", X = cx, Z = z0 - 1, SX = x1 - x0 + 4, SZ = 2 },
+			{ Name = "LotWallS", X = cx, Z = z1 + 1, SX = x1 - x0 + 4, SZ = 2 },
+		}
+		for _, w in walls do
+			local wall = Instance.new("Part")
+			wall.Name = w.Name
+			wall.Anchored = true
+			wall.CanQuery = false
+			wall.CanTouch = false
+			wall.Transparency = 1
+			wall.Size = Vector3.new(w.SX, 80, w.SZ)
+			wall.Position = Vector3.new(w.X, top + 40, w.Z)
+			wall.Parent = root
+		end
 	end
 
 	-- NPCs are R15-sized and added after ScaleTo so they stay ~5.2 studs tall.
