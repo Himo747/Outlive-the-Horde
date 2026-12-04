@@ -145,13 +145,21 @@ local function stripVisualCollision(model: Model)
 	for _, d in model:GetDescendants() do
 		if d:IsA("LuaSourceContainer") then
 			d:Destroy()
-		elseif d:IsA("BasePart") and d.Name ~= COLLIDER_NAME then
-			-- Pack meshes often use Box/Hull collision on the crown. CollisionFidelity
-			-- can't be changed at runtime, so visual parts are non-collidable.
-			d.Anchored = true
-			d.CanCollide = false
-			d.CanQuery = false
-			d.CanTouch = false
+		elseif d:IsA("BasePart") then
+			if FoliagePlan.isTrunkColliderPart(d.Name, d:GetAttribute("ZE_TrunkCollider")) then
+				-- Never let a later (or re-run) visual pass disable the barrier.
+				d.Anchored = true
+				d.CanCollide = true
+				d.CanQuery = true
+				d.CanTouch = false
+			else
+				-- Pack meshes often use Box/Hull collision on the crown. CollisionFidelity
+				-- can't be changed at runtime, so visual parts are non-collidable.
+				d.Anchored = true
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+			end
 		end
 	end
 	pcall(function()
@@ -159,12 +167,30 @@ local function stripVisualCollision(model: Model)
 	end)
 end
 
-local function readOverride(model: Model): number?
-	local raw = model:GetAttribute(Config.Foliage.TrunkAttribute)
-	if type(raw) == "number" and raw == raw and raw > 0 then
+local function readNumberAttr(model: Model, name: string, positiveOnly: boolean): number?
+	local raw = model:GetAttribute(name)
+	if type(raw) == "number" and raw == raw then
+		if positiveOnly and raw <= 0 then
+			return nil
+		end
 		return raw
 	end
 	return nil
+end
+
+local function readOverride(model: Model): number?
+	return readNumberAttr(model, Config.Foliage.TrunkAttribute, true)
+end
+
+local function worldOffset(model: Model, scale: number): (number, number)
+	local cfg = Config.Foliage
+	local ox = (readNumberAttr(model, cfg.TrunkOffsetXAttribute, false) or 0) * scale
+	local oz = (readNumberAttr(model, cfg.TrunkOffsetZAttribute, false) or 0) * scale
+	if ox == 0 and oz == 0 then
+		return 0, 0
+	end
+	local world = model:GetPivot():VectorToWorldSpace(Vector3.new(ox, 0, oz))
+	return world.X, world.Z
 end
 
 local function detectTrunk(
@@ -341,50 +367,90 @@ local function measureSilhouette(
 	return FoliagePlan.trunkFromHits(hits)
 end
 
+local radii: { number } = {}
+
+local function resetRadii()
+	table.clear(radii)
+end
+
+local function rememberRadius(radius: number)
+	table.insert(radii, radius)
+end
+
+local function printRadiusSummary()
+	if #radii == 0 then
+		print("[ZE] Foliage collider sizes: min/avg/max radius n/a (none)")
+		return
+	end
+	local mn, mx, sum = math.huge, 0, 0
+	for _, r in radii do
+		mn = math.min(mn, r)
+		mx = math.max(mx, r)
+		sum += r
+	end
+	print(
+		("[ZE] Foliage collider sizes: min/avg/max radius %.2f / %.2f / %.2f"):format(
+			mn,
+			sum / #radii,
+			mx
+		)
+	)
+end
+
+-- Re-assert after every placement pass in case a descendant loop or pack
+-- script flipped CanCollide back to false.
+local function assertColliders(root: Instance)
+	for _, d in root:GetDescendants() do
+		if
+			d:IsA("BasePart")
+			and FoliagePlan.isTrunkColliderPart(d.Name, d:GetAttribute("ZE_TrunkCollider"))
+		then
+			d.Anchored = true
+			d.CanCollide = true
+			d.CanQuery = true
+			d.CanTouch = false
+			pcall(function()
+				d.CollisionGroup = "Default"
+			end)
+		end
+	end
+end
+
 local function addTrunkCollider(model: Model, ground: Vector3, scale: number): boolean
 	clearColliders(model)
 	local cfg = Config.Foliage
 	local bboxCf, bboxSize = model:GetBoundingBox()
-	local diameter, trunkH, trunkPart, points = detectTrunk(model, bboxSize)
-	local bottomY = bboxCf.Position.Y - bboxSize.Y / 2
-	local band = 3 -- parts whose bottoms sit near the ground, not the whole crown
-	local x, z = ground.X, ground.Z
+	local _diameter, _trunkH, trunkPart, _points = detectTrunk(model, bboxSize)
+	local offX, offZ = worldOffset(model, scale)
+	local trunkX: number? = nil
+	local trunkZ: number? = nil
 	if trunkPart then
-		x = trunkPart.Position.X
-		z = trunkPart.Position.Z
-	else
-		local cx, cz = FoliagePlan.lowestCentroid(points, bottomY, band)
-		if cx ~= nil and cz ~= nil then
-			x, z = cx, cz
-		else
-			x, z = bboxCf.Position.X, bboxCf.Position.Z
-		end
+		trunkX = trunkPart.Position.X
+		trunkZ = trunkPart.Position.Z
 	end
-	-- Refine with a silhouette probe taken after the final ScaleTo / PivotTo.
-	local mx, mz, measured = measureSilhouette(model, ground, x, z)
-	local radius: number
-	if mx ~= nil and mz ~= nil and measured ~= nil then
-		x, z = mx, mz
-		radius = math.clamp(measured, cfg.TrunkRadiusMin, cfg.TrunkRadiusMax)
-	else
-		radius = FoliagePlan.trunkRadius({
-			Override = readOverride(model),
-			Scale = scale,
-			BBoxX = bboxSize.X,
-			BBoxZ = bboxSize.Z,
-			TrunkDiameter = diameter,
-			RadiusScale = cfg.TrunkRadiusScale,
-			RadiusMin = cfg.TrunkRadiusMin,
-			RadiusMax = cfg.TrunkRadiusMax,
-		})
-	end
-	local cap = math.max(cfg.TrunkHeightMax, cfg.TrunkHeightMin)
-	local height = FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cap)
+	local x, z =
+		FoliagePlan.trunkCenter(bboxCf.Position.X, bboxCf.Position.Z, trunkX, trunkZ, offX, offZ)
+	local base = FoliagePlan.trunkRadius({
+		Override = readOverride(model),
+		Scale = scale,
+		BBoxX = bboxSize.X,
+		BBoxZ = bboxSize.Z,
+		Fraction = cfg.TrunkFraction,
+		RadiusMin = cfg.TrunkRadiusMin,
+		RadiusMax = cfg.TrunkRadiusMax,
+	})
+	-- Probe is optional refinement only: larger radius, never smaller, never a new centre.
+	local _mx, _mz, measured = measureSilhouette(model, ground, x, z)
+	local radius = FoliagePlan.refineRadius(base, measured, cfg.TrunkRadiusMax)
+	local bottomY, topY, height =
+		FoliagePlan.trunkSpan(ground.Y, bboxSize.Y, cfg.TrunkSink, cfg.TrunkHeightMax)
 	local col = Instance.new("Part")
 	col.Name = COLLIDER_NAME
+	-- Block, not Cylinder: a Roblox Cylinder's axis is X, and a missed 90° rotation
+	-- would lay the barrier on its side so a player could walk under it.
 	col.Shape = Enum.PartType.Block
 	col.Size = Vector3.new(radius * 2, height, radius * 2)
-	col.CFrame = CFrame.new(x, ground.Y + height / 2, z)
+	col.CFrame = CFrame.new(x, bottomY + height / 2, z)
 	col.Anchored = true
 	col.Massless = false
 	col.CanCollide = true
@@ -399,22 +465,29 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number): b
 		col.CollisionGroup = "Default"
 	end)
 	col.Parent = model
+	-- A later strip or a pack script must not be able to disable this. Re-assert
+	-- after parenting, and skip this part in stripVisualCollision.
 	col.Anchored = true
 	col.CanCollide = true
 	col.CanQuery = true
 	pcall(function()
 		col.CollisionGroup = "Default"
 	end)
+	rememberRadius(radius)
+	local pivot = model:GetPivot().Position
 	if cfg.DebugColliders then
 		print(
-			("[ZE] Foliage debug: %s height=%.1f radius=%.2f at (%.1f, %.1f, %.1f)%s"):format(
+			("[ZE] Foliage debug: %s radius=%.2f centerOffset=(%.2f, %.2f) bottomY=%.2f topY=%.2f bbox=%.1fx%.1fx%.1f%s"):format(
 				model:GetFullName(),
-				bboxSize.Y,
 				radius,
-				x,
-				ground.Y,
-				z,
-				if measured then " (measured)" else " (fallback)"
+				x - pivot.X,
+				z - pivot.Z,
+				bottomY,
+				topY,
+				bboxSize.X,
+				bboxSize.Y,
+				bboxSize.Z,
+				if measured and measured > base then " (probe enlarged)" else ""
 			)
 		)
 	end
@@ -706,6 +779,7 @@ local function run(
 	bushBudget: number,
 	withVerifier: boolean
 )
+	resetRadii()
 	local trees, bushes, packNames = templates()
 	local nTrees, nBushes, nColliders = 0, 0, 0
 	if #trees == 0 and #bushes == 0 then
@@ -755,6 +829,7 @@ local function run(
 	end
 	local nWorkspace = FoliageService.processWorkspace(packNames)
 	nColliders += nWorkspace
+	assertColliders(parent)
 	print(
 		("[ZE] Foliage: placed %d trees, %d colliders, %d bushes; workspace trees processed %d"):format(
 			nTrees,
@@ -763,18 +838,21 @@ local function run(
 			nWorkspace
 		)
 	)
+	printRadiusSummary()
 end
 
 function FoliageService.placeLobby(parent: Instance)
 	-- Never scatter new trees in the lobby; still barrier any pack trees already there.
+	resetRadii()
 	local nWorkspace = FoliageService.processWorkspace()
+	assertColliders(parent)
 	print(
 		("[ZE] Foliage: placed 0 trees, %d colliders, 0 bushes; workspace trees processed %d"):format(
 			nWorkspace,
 			nWorkspace
 		)
 	)
-	local _ = parent
+	printRadiusSummary()
 end
 
 function FoliageService.placeRaid(parent: Instance, origin: Vector3, raidId: string)

@@ -261,28 +261,107 @@ export type TrunkInput = {
 	Scale: number,
 	BBoxX: number, -- world-size bounding box after ScaleTo
 	BBoxZ: number,
-	TrunkDiameter: number?, -- world horizontal size of a detected trunk part, if any
-	RadiusScale: number,
+	Fraction: number, -- of max(bboxX, bboxZ)
 	RadiusMin: number,
 	RadiusMax: number,
 }
 
--- Radius of the invisible trunk collider. An attribute override tracks ScaleTo;
--- otherwise a named/detected trunk's half-width, else min(bbox) * scale, clamped.
+-- Deterministic radius from the post-scale bbox. A named trunk part is used
+-- only for centering, never to shrink the radius (a thin Trunk mesh under a
+-- wide canopy would otherwise let players walk through the visual bole).
+function FoliagePlan.bboxTrunkRadius(
+	bboxX: number,
+	bboxZ: number,
+	fraction: number,
+	minR: number,
+	maxR: number
+): number
+	local span = math.max(bboxX, bboxZ)
+	if span < 0 then
+		span = 0
+	end
+	if fraction < 0 then
+		fraction = 0
+	end
+	return math.clamp(span * fraction, minR, maxR)
+end
+
 function FoliagePlan.trunkRadius(input: TrunkInput): number
 	local override = input.Override
 	if type(override) == "number" and override == override and override > 0 then
-		return math.clamp(override * input.Scale, 0.2, 8)
+		return math.clamp(override * input.Scale, input.RadiusMin, input.RadiusMax)
 	end
-	local diameter = input.TrunkDiameter
-	if type(diameter) == "number" and diameter == diameter and diameter > 0 then
-		return math.clamp(diameter / 2, input.RadiusMin, input.RadiusMax)
+	return FoliagePlan.bboxTrunkRadius(
+		input.BBoxX,
+		input.BBoxZ,
+		input.Fraction,
+		input.RadiusMin,
+		input.RadiusMax
+	)
+end
+
+-- Probe may enlarge the radius, never shrink it, and must not move the centre.
+function FoliagePlan.refineRadius(base: number, measured: number?, maxR: number): number
+	if type(measured) == "number" and measured == measured and measured > base then
+		if measured > maxR then
+			return maxR
+		end
+		return measured
 	end
-	local footprint = math.min(input.BBoxX, input.BBoxZ)
-	if footprint < 0 then
-		footprint = 0
+	return base
+end
+
+-- XZ centre: named trunk part if present, otherwise the model's bbox centre,
+-- then pack-local offsets already rotated into world XZ.
+function FoliagePlan.trunkCenter(
+	bboxCX: number,
+	bboxCZ: number,
+	trunkX: number?,
+	trunkZ: number?,
+	offsetX: number?,
+	offsetZ: number?
+): (number, number)
+	local x = bboxCX
+	local z = bboxCZ
+	if type(trunkX) == "number" and type(trunkZ) == "number" then
+		x, z = trunkX, trunkZ
 	end
-	return math.clamp(footprint * input.RadiusScale, input.RadiusMin, input.RadiusMax)
+	return x + (offsetX or 0), z + (offsetZ or 0)
+end
+
+-- Bottom sits `sink` studs below the ground hit; top is ground + min(bbox, maxH).
+function FoliagePlan.trunkSpan(
+	groundY: number,
+	bboxHeight: number,
+	sink: number,
+	maxH: number
+): (number, number, number)
+	local top = groundY + math.min(math.max(bboxHeight, 0), maxH)
+	local bottom = groundY - math.max(sink, 0)
+	if top < bottom + 1 then
+		top = bottom + 1
+	end
+	return bottom, top, top - bottom
+end
+
+function FoliagePlan.isTrunkColliderPart(name: string, attr: any): boolean
+	return name == "TrunkCollider" or attr == true
+end
+
+-- Pure stand-in for the descendant CanCollide=false pass, so a test can prove
+-- the TrunkCollider is not stripped along with the visual meshes.
+export type StripPart = { Name: string, Attr: any, CanCollide: boolean }
+
+function FoliagePlan.applyVisualStrip(parts: { StripPart }): { StripPart }
+	local out: { StripPart } = {}
+	for _, p in parts do
+		local collide = p.CanCollide
+		if not FoliagePlan.isTrunkColliderPart(p.Name, p.Attr) then
+			collide = false
+		end
+		table.insert(out, { Name = p.Name, Attr = p.Attr, CanCollide = collide })
+	end
+	return out
 end
 
 function FoliagePlan.isTreeHeight(worldHeight: number, threshold: number): boolean

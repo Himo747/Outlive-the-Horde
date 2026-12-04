@@ -1009,11 +1009,37 @@ do
 		not FoliagePlan.isTrunkName("Leaves") and not FoliagePlan.isTrunkName("Crown")
 	)
 	local knobs = Config.Foliage
-	check("foliage: auto radius uses min bbox * scale, clamped max", FoliagePlan.trunkRadius({
+	check(
+		"foliage: TrunkFraction / min / max are the published knobs",
+		knobs.TrunkFraction == 0.12
+			and knobs.TrunkRadiusMin == 1
+			and knobs.TrunkRadiusMax == 8
+			and knobs.TrunkSink == 2
+			and knobs.TrunkHeightMax == 40
+	)
+	-- Single MeshPart tree with a canopy-dominated bbox (60 x 80 x 50): radius is
+	-- max(60, 50) * 0.12 = 7.2, still >= 1, not a tiny trunk-part fallback.
+	local canopyR = FoliagePlan.bboxTrunkRadius(
+		60,
+		50,
+		knobs.TrunkFraction,
+		knobs.TrunkRadiusMin,
+		knobs.TrunkRadiusMax
+	)
+	check(
+		"foliage: a canopy-dominated single-mesh bbox still gets a wide centred radius",
+		math.abs(canopyR - 7.2) < 1e-6 and canopyR >= 1
+	)
+	local canopyCX, canopyCZ = FoliagePlan.trunkCenter(10, 20, nil, nil, nil, nil)
+	check(
+		"foliage: with no named trunk the collider is centred on the bbox",
+		canopyCX == 10 and canopyCZ == 20
+	)
+	check("foliage: auto radius uses max bbox * fraction, clamped max", FoliagePlan.trunkRadius({
 		Scale = 1,
 		BBoxX = 100,
 		BBoxZ = 100,
-		RadiusScale = knobs.TrunkRadiusScale,
+		Fraction = knobs.TrunkFraction,
 		RadiusMin = knobs.TrunkRadiusMin,
 		RadiusMax = knobs.TrunkRadiusMax,
 	}) == knobs.TrunkRadiusMax)
@@ -1021,33 +1047,71 @@ do
 		Scale = 1,
 		BBoxX = 4,
 		BBoxZ = 4,
-		RadiusScale = knobs.TrunkRadiusScale,
+		Fraction = knobs.TrunkFraction,
 		RadiusMin = knobs.TrunkRadiusMin,
 		RadiusMax = knobs.TrunkRadiusMax,
 	}) == knobs.TrunkRadiusMin)
-	check("foliage: a detected trunk uses half its diameter", FoliagePlan.trunkRadius({
-		Scale = 1,
-		BBoxX = 40,
-		BBoxZ = 40,
-		TrunkDiameter = 2,
-		RadiusScale = knobs.TrunkRadiusScale,
-		RadiusMin = knobs.TrunkRadiusMin,
-		RadiusMax = knobs.TrunkRadiusMax,
-	}) == 1)
+	check(
+		"foliage: a thin named trunk does not shrink a wide canopy radius",
+		FoliagePlan.trunkRadius({
+			Scale = 1,
+			BBoxX = 40,
+			BBoxZ = 40,
+			Fraction = knobs.TrunkFraction,
+			RadiusMin = knobs.TrunkRadiusMin,
+			RadiusMax = knobs.TrunkRadiusMax,
+		}) == 4.8
+	)
 	check("foliage: ZE_TrunkRadius tracks ScaleTo", FoliagePlan.trunkRadius({
 		Override = 1.2,
 		Scale = 1.25,
 		BBoxX = 40,
 		BBoxZ = 40,
-		RadiusScale = knobs.TrunkRadiusScale,
+		Fraction = knobs.TrunkFraction,
 		RadiusMin = knobs.TrunkRadiusMin,
 		RadiusMax = knobs.TrunkRadiusMax,
 	}) == 1.5)
+	local namedX, namedZ = FoliagePlan.trunkCenter(10, 20, 3, 4, 1, -2)
 	check(
-		"foliage: trunk height uses the detected trunk and stays in range",
+		"foliage: named trunk plus ZE_TrunkOffsetX/Z shifts the centre",
+		namedX == 4 and namedZ == 2
+	)
+	check(
+		"foliage: probe may enlarge a radius but never shrink it",
+		FoliagePlan.refineRadius(4, 7, 8) == 7
+			and FoliagePlan.refineRadius(4, 1, 8) == 4
+			and FoliagePlan.refineRadius(4, nil, 8) == 4
+			and FoliagePlan.refineRadius(4, 12, 8) == 8
+	)
+	local bY, tY, spanH = FoliagePlan.trunkSpan(10, 80, knobs.TrunkSink, knobs.TrunkHeightMax)
+	check(
+		"foliage: collider starts 2 studs below ground and caps at TrunkHeightMax",
+		bY == 8 and tY == 50 and spanH == 42
+	)
+	check(
+		"foliage: trunk height helper stays in range",
 		FoliagePlan.trunkHeight(40, 20, knobs.TrunkHeightMin, knobs.TrunkHeightMax) == 20
 			and FoliagePlan.trunkHeight(3, nil, knobs.TrunkHeightMin, knobs.TrunkHeightMax)
 				== knobs.TrunkHeightMin
+	)
+	local stripped = FoliagePlan.applyVisualStrip({
+		{ Name = "Crown", Attr = nil, CanCollide = true },
+		{ Name = "TrunkCollider", Attr = true, CanCollide = true },
+		{ Name = "Leaf", Attr = nil, CanCollide = true },
+	})
+	check(
+		"foliage: TrunkCollider survives the CanCollide=false descendant pass",
+		#stripped == 3
+			and stripped[1].CanCollide == false
+			and stripped[2].CanCollide == true
+			and stripped[2].Name == "TrunkCollider"
+			and stripped[3].CanCollide == false
+	)
+	check(
+		"foliage: isTrunkColliderPart matches name or attribute",
+		FoliagePlan.isTrunkColliderPart("TrunkCollider", nil)
+			and FoliagePlan.isTrunkColliderPart("Part", true)
+			and not FoliagePlan.isTrunkColliderPart("Leaf", nil)
 	)
 	check("foliage: DebugColliders is off by default", knobs.DebugColliders == false)
 	check(
@@ -1081,7 +1145,7 @@ do
 		Scale = 1,
 		BBoxX = 8,
 		BBoxZ = 8,
-		RadiusScale = knobs.TrunkRadiusScale,
+		Fraction = knobs.TrunkFraction,
 		RadiusMin = knobs.TrunkRadiusMin,
 		RadiusMax = knobs.TrunkRadiusMax,
 	})
@@ -1117,7 +1181,7 @@ do
 		FoliagePlan.looksLikeTree(8, 60, 8, knobs.TreeMinHeight)
 			and not FoliagePlan.looksLikeTree(40, 16, 30, knobs.TreeMinHeight)
 	)
-	check("foliage: TrunkRadiusMax allows big trunks", knobs.TrunkRadiusMax >= 6)
+	check("foliage: TrunkRadiusMax allows big trunks", knobs.TrunkRadiusMax >= 8)
 	-- Tall, wide trunk silhouette (radius 5, centre 10, 20) from 8 inward hits.
 	local hits = {}
 	for i = 1, 8 do
