@@ -872,7 +872,13 @@ function FoliageService.placeLobby(parent: Instance)
 	printRadiusSummary()
 end
 
-function FoliageService.placeRaid(parent: Instance, origin: Vector3, raidId: string)
+-- `houses` (authored studs) replaces the greybox house list when Luke's buildings were placed.
+function FoliageService.placeRaid(
+	parent: Instance,
+	origin: Vector3,
+	raidId: string,
+	houses: { FoliagePlan.Box }?
+)
 	local cfg = Config.Foliage
 	run(
 		parent,
@@ -883,7 +889,8 @@ function FoliageService.placeRaid(parent: Instance, origin: Vector3, raidId: str
 			cfg.ExcludeRoad,
 			cfg.ExcludeBuilding,
 			cfg.ExcludeExtract,
-			cfg.ExcludeSpawn
+			cfg.ExcludeSpawn,
+			houses
 		),
 		cfg.MaxTrees,
 		cfg.MaxBushes,

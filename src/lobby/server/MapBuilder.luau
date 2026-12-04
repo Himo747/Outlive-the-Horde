@@ -4,6 +4,7 @@
 local Lighting = game:GetService("Lighting")
 local Config = require(game:GetService("ReplicatedStorage").Shared.Config)
 local Util = require(game:GetService("ReplicatedStorage").Shared.Util)
+local BuildingService = require(script.Parent.RaidModules.BuildingService)
 
 local MapBuilder = {}
 
@@ -192,17 +193,54 @@ function MapBuilder.build(parent: Instance)
 	root.Name = "Lobby"
 	root.Parent = parent
 
-	-- Lot + a light snow dusting at the edges
-	box(root, "Lot", 0, 0.5, 0, 180, 1, 180, C.Concrete, Enum.Material.Concrete)
-	box(root, "SnowEdge", 0, 0.52, 0, 200, 0.1, 200, C.Snow, Enum.Material.Snow).CanCollide = false
+	-- Lot (dark grass by default; see Config.Ground) + optional snow dusting
+	local grass = Config.Ground.GrassColor
+	local lot = if Config.Ground.LobbyGrass
+		then box(
+			root,
+			"Lot",
+			0,
+			0.5,
+			0,
+			180,
+			1,
+			180,
+			Color3.fromRGB(grass[1], grass[2], grass[3]),
+			Enum.Material.Grass
+		)
+		else box(root, "Lot", 0, 0.5, 0, 180, 1, 180, C.Concrete, Enum.Material.Concrete)
+	if Config.Ground.Snow then
+		box(root, "SnowEdge", 0, 0.52, 0, 200, 0.1, 200, C.Snow, Enum.Material.Snow).CanCollide =
+			false
+	end
+	pcall(function()
+		workspace.Terrain:SetMaterialColor(
+			Enum.Material.Grass,
+			Color3.fromRGB(grass[1], grass[2], grass[3])
+		)
+	end)
 
+	-- Luke's three lobby buildings replace the generated panel blocks. Any that are
+	-- missing fall back to the old block(s) on that side, with a warning.
+	local found = BuildingService.discover("lobby")
 	local blocks = Instance.new("Folder")
 	blocks.Name = "Blocks"
 	blocks.Parent = root
-	panelBlock(blocks, "NorthBlock", 0, -62, 90, 18, 0)
-	panelBlock(blocks, "SouthBlock", 10, 70, 70, 16, 0)
-	panelBlock(blocks, "WestBlock", -70, 0, 70, 16, math.pi / 2)
-	panelBlock(blocks, "EastBlock", 72, 8, 60, 16, math.pi / 2)
+	if not found.Lobby[3] then
+		warn(
+			"[ZE] Buildings: 'Lobby Building 3' not found; using the generated north + west blocks"
+		)
+		panelBlock(blocks, "NorthBlock", 0, -62, 90, 18, 0)
+		panelBlock(blocks, "WestBlock", -70, 0, 70, 16, math.pi / 2)
+	end
+	if not found.Lobby[1] then
+		warn("[ZE] Buildings: 'Lobby Building 1' not found; using the generated east block")
+		panelBlock(blocks, "EastBlock", 72, 8, 60, 16, math.pi / 2)
+	end
+	if not found.Lobby[2] then
+		warn("[ZE] Buildings: 'Lobby Building 2' not found; using the generated south block")
+		panelBlock(blocks, "SouthBlock", 10, 70, 70, 16, 0)
+	end
 
 	-- Stash cage
 	local stash = box(root, "StashCage", -22, 2, -6, 8, 4, 6, C.Metal, Enum.Material.DiamondPlate)
@@ -294,6 +332,14 @@ function MapBuilder.build(parent: Instance)
 
 	root.WorldPivot = CFrame.new()
 	root:ScaleTo(Config.World.Scale)
+
+	-- Full-size pack buildings go in after ScaleTo, on the lot top, around the courtyard.
+	local _placed, half = BuildingService.placeLobby(blocks, Config.world(1), found)
+	if half > Config.world(90) + 0.5 then
+		local side = half * 2 + 8
+		lot.Size = Vector3.new(side, lot.Size.Y, side)
+		print(("[ZE] Buildings: lobby lot widened to %.0f studs to fit the buildings"):format(side))
+	end
 
 	-- NPCs are R15-sized and added after ScaleTo so they stay ~5.2 studs tall.
 	local vendor =

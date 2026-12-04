@@ -71,6 +71,8 @@ local HouseInterior = loadShared("HouseInterior")
 local InventoryOpen = loadShared("InventoryOpen")
 local ZombieHit = loadShared("ZombieHit")
 local Stance = loadShared("Stance")
+local BuildingPlan = loadShared("BuildingPlan")
+local KitRules = loadShared("KitRules")
 
 local failures, passes = 0, 0
 local function check(name: string, condition: boolean)
@@ -1253,6 +1255,372 @@ do
 				FoliagePlan.rng(1)
 			) == 0
 	)
+end
+
+-- ── Buildings: names, overlap, road frontage, lobby, crates ──
+do
+	check(
+		"buildings: lobby names match loosely",
+		BuildingPlan.lobbyIndex("Lobby Building 3") == 3
+			and BuildingPlan.lobbyIndex("lobby_building1") == 1
+			and BuildingPlan.lobbyIndex("  LobbyBuilding  2 ") == 2
+			and BuildingPlan.lobbyIndex("Lobby Bench") == nil
+	)
+	check(
+		"buildings: (interior) matches loosely",
+		BuildingPlan.isInterior("Old Shop (Interior)")
+			and BuildingPlan.isInterior("flat_( interior )")
+			and not BuildingPlan.isInterior("Old Shop")
+	)
+	check(
+		"buildings: door names",
+		BuildingPlan.isDoorName("FrontDoor")
+			and BuildingPlan.isDoorName("Entrance")
+			and not BuildingPlan.isDoorName("IndoorPlant")
+	)
+	local a = BuildingPlan.box(0, 0, 10, 4, 0)
+	check(
+		"buildings: overlapping boxes overlap",
+		BuildingPlan.overlap(a, BuildingPlan.box(4, 0, 10, 4, 0), 0)
+	)
+	check(
+		"buildings: separated boxes do not",
+		not BuildingPlan.overlap(a, BuildingPlan.box(20, 0, 10, 4, 0), 0)
+	)
+	check(
+		"buildings: margin turns a near miss into an overlap",
+		BuildingPlan.overlap(a, BuildingPlan.box(12, 0, 10, 4, 0), 3)
+			and not BuildingPlan.overlap(a, BuildingPlan.box(12, 0, 10, 4, 0), 1)
+	)
+	-- A 10x4 box rotated 90 degrees is 4 wide along X: (7, 0) no longer touches it.
+	check(
+		"buildings: rotation is respected",
+		not BuildingPlan.overlap(
+				BuildingPlan.box(0, 0, 10, 4, math.pi / 2),
+				BuildingPlan.box(7, 0, 4, 4, 0),
+				0
+			)
+			and BuildingPlan.overlap(
+				BuildingPlan.box(0, 0, 10, 4, 0),
+				BuildingPlan.box(6, 0, 4, 4, 0),
+				0
+			)
+	)
+	check(
+		"buildings: circle vs box",
+		BuildingPlan.circleHits({ X = 6, Z = 0, R = 2 }, a, 0)
+			and not BuildingPlan.circleHits({ X = 9, Z = 0, R = 2 }, a, 0)
+	)
+	check(
+		"buildings: -Z front turned to face +Z is yaw pi",
+		math.abs(BuildingPlan.yawToFace("-Z", 0, 1) - math.pi) < 1e-9
+	)
+	check(
+		"buildings: +X front facing -X is yaw pi",
+		math.abs(BuildingPlan.yawToFace("+X", -1, 0) - math.pi) < 1e-9
+	)
+	local fx, fz = BuildingPlan.rot(0, -1, BuildingPlan.yawToFace("-Z", 1, 0))
+	check(
+		"buildings: yawToFace really points the front",
+		math.abs(fx - 1) < 1e-9 and math.abs(fz) < 1e-9
+	)
+
+	local roadHalf = 12
+	local opts = {
+		Half = 320,
+		RoadHalf = roadHalf,
+		Setback = 5,
+		Gap = 6,
+		IntersectionClear = 8,
+		Step = 4,
+		Max = 18,
+		AllowRepeats = true,
+		Blockers = { Boxes = {}, Circles = { { X = 60, Z = -40, R = 14 } } },
+		BlockMargin = 0,
+	}
+	local fps = {
+		{ Id = "Flat (interior)", SX = 40, SZ = 26, Front = "-Z" },
+		{ Id = "Shop (interior)", SX = 30, SZ = 22, Front = "+X" },
+		{ Id = "Dacha (interior)", SX = 24, SZ = 20, Front = "-Z" },
+		{ Id = "Warehouse (interior)", SX = 700, SZ = 90, Front = "-Z" }, -- too big for any lot
+	}
+	local placed, skipped = BuildingPlan.frontage(fps, opts, FoliagePlan.rng(42))
+	local placed2 = BuildingPlan.frontage(fps, opts, FoliagePlan.rng(42))
+	local noOverlap, offRoad, inside, facing, clearBlocker = true, true, true, true, true
+	local roadX = { X0 = -320, X1 = 320, Z0 = -roadHalf, Z1 = roadHalf }
+	local roadZ = { X0 = -roadHalf, X1 = roadHalf, Z0 = -320, Z1 = 320 }
+	for i, pl in placed do
+		for j = i + 1, #placed do
+			if BuildingPlan.overlap(pl.Box, placed[j].Box, opts.Gap - 1e-6) then
+				noOverlap = false
+			end
+		end
+		if BuildingPlan.hitsRect(pl.Box, roadX, 0) or BuildingPlan.hitsRect(pl.Box, roadZ, 0) then
+			offRoad = false
+		end
+		if not BuildingPlan.inSquare(pl.Box, opts.Half) then
+			inside = false
+		end
+		if BuildingPlan.blocked(pl.Box, opts.Blockers, 0) then
+			clearBlocker = false
+		end
+		local front: any = "-Z"
+		for _, fp in fps do
+			if fp.Id == pl.Id then
+				front = fp.Front
+			end
+		end
+		local sx, sz = BuildingPlan.sideVec(front)
+		local wx, wz = BuildingPlan.rot(sx, sz, pl.Yaw)
+		-- The front must point at the road the footprint sits next to.
+		local ex, ez = BuildingPlan.extents(pl.Box)
+		local gapX = math.abs(pl.Z) - ez - roadHalf
+		local gapZ = math.abs(pl.X) - ex - roadHalf
+		local toRoad = if gapX < gapZ then { 0, -math.sign(pl.Z) } else { -math.sign(pl.X), 0 }
+		if wx * toRoad[1] + wz * toRoad[2] < 0.99 then
+			facing = false
+		end
+	end
+	check("buildings: frontage places several buildings", #placed >= 8)
+	check("buildings: frontage respects the cap", #placed <= opts.Max)
+	check("buildings: no two buildings overlap (with gap)", noOverlap)
+	check("buildings: no building sits on a road", offRoad)
+	check("buildings: every building is inside the fence", inside)
+	check("buildings: blockers (spawns/extracts) stay clear", clearBlocker)
+	check("buildings: fronts face the road", facing)
+	check(
+		"buildings: a model that never fits is reported skipped",
+		#skipped == 1 and skipped[1] == "Warehouse (interior)"
+	)
+	local same = #placed == #placed2
+	for i = 1, math.min(#placed, #placed2) do
+		if
+			placed[i].Id ~= placed2[i].Id
+			or placed[i].X ~= placed2[i].X
+			or placed[i].Z ~= placed2[i].Z
+		then
+			same = false
+		end
+	end
+	check("buildings: layout is deterministic per seed", same)
+	local seen = {}
+	for _, pl in placed do
+		seen[pl.Id] = true
+	end
+	check(
+		"buildings: every model that fits is used",
+		seen["Flat (interior)"] and seen["Shop (interior)"] and seen["Dacha (interior)"]
+	)
+	local noRep = table.clone(opts)
+	noRep.AllowRepeats = false
+	local once = BuildingPlan.frontage(fps, noRep, FoliagePlan.rng(7))
+	check("buildings: without repeats each model appears at most once", #once == 3)
+	local crowded = table.clone(opts)
+	crowded.Half = 60
+	local few, left = BuildingPlan.frontage(fps, crowded, FoliagePlan.rng(3))
+	check(
+		"buildings: a small map leaves some out instead of overlapping",
+		#left >= 1 and #few + #left >= 1
+	)
+
+	-- Lobby: an L whose notch is the +X/+Z quadrant has its elbow at -X/-Z already.
+	check(
+		"buildings: L elbow yaw (notch +X+Z -> NW corner) is 0",
+		BuildingPlan.elbowYaw(1, 1, -1, -1) == 0
+	)
+	check(
+		"buildings: L elbow yaw (notch -X+Z -> NW corner) is 90",
+		math.abs(BuildingPlan.elbowYaw(-1, 1, -1, -1) - math.pi / 2) < 1e-9
+	)
+	local lpts = {}
+	for x = -18, 18, 4 do
+		for z = -18, 18, 4 do
+			if not (x > 0 and z > 0) then
+				table.insert(lpts, { X = x, Z = z })
+			end
+		end
+	end
+	local qx, qz = BuildingPlan.emptyQuadrant(lpts)
+	check("buildings: emptyQuadrant finds the L notch", qx == 1 and qz == 1)
+	local square = {}
+	for x = -20, 20, 4 do
+		for z = -20, 20, 4 do
+			table.insert(square, { X = x, Z = z })
+		end
+	end
+	check("buildings: a square has no notch", (BuildingPlan.emptyQuadrant(square)) == nil)
+	local keep = Config.Buildings.LobbyKeepOut
+	local lob = BuildingPlan.lobby({
+		Half = 135,
+		Inset = 3,
+		Gap = 6,
+		KeepOut = keep,
+		Corner = { SX = 80, SZ = 80, Yaw = 0 },
+		East = { Id = "Lobby Building 1", SX = 60, SZ = 24, Front = "-Z" },
+		South = { Id = "Lobby Building 2", SX = 70, SZ = 24, Front = "-Z" },
+	})
+	local c, e, so = lob.Corner, lob.East, lob.South
+	check("buildings: lobby places all three", c ~= nil and e ~= nil and so ~= nil)
+	if c and e and so then
+		check("buildings: the L sits in the north-west corner", c.X < 0 and c.Z < 0)
+		check("buildings: building 1 on the east side, 2 on the south side", e.X > 60 and so.Z > 60)
+		check(
+			"buildings: lobby buildings do not overlap",
+			not BuildingPlan.overlap(c.Box, e.Box, 0)
+				and not BuildingPlan.overlap(c.Box, so.Box, 0)
+				and not BuildingPlan.overlap(e.Box, so.Box, 0)
+		)
+		check(
+			"buildings: stations stay clear of lobby buildings",
+			not BuildingPlan.hitsRect(c.Box, keep, 0)
+				and not BuildingPlan.hitsRect(e.Box, keep, 0)
+				and not BuildingPlan.hitsRect(so.Box, keep, 0)
+		)
+		local fx1, fz1 = BuildingPlan.rot(0, -1, e.Yaw)
+		check("buildings: building 1 faces the courtyard", fx1 < -0.99 and math.abs(fz1) < 1e-6)
+	end
+	local big = BuildingPlan.lobby({
+		Half = 135,
+		Inset = 3,
+		Gap = 6,
+		KeepOut = keep,
+		Corner = { SX = 150, SZ = 150, Yaw = 0 },
+	})
+	check(
+		"buildings: an oversized L pushes out and widens the lot",
+		big.Half > 135
+			and big.Corner ~= nil
+			and not BuildingPlan.hitsRect((big.Corner :: any).Box, keep, 0)
+	)
+
+	-- Crate counts follow interior floor area.
+	check("buildings: no interior, no crates", BuildingPlan.crateCount(0, 120, 1, 8, 0.5) == 0)
+	check(
+		"buildings: small interior still gets one crate",
+		BuildingPlan.crateCount(40, 120, 1, 8, 0.5) == 1
+	)
+	check(
+		"buildings: 600 sq studs -> 5 crates at mid jitter",
+		BuildingPlan.crateCount(600, 120, 1, 8, 0.5) == 5
+	)
+	check(
+		"buildings: big interiors cap at the max",
+		BuildingPlan.crateCount(5000, 120, 1, 8, 1) == 8
+	)
+	check(
+		"buildings: jitter varies the count",
+		BuildingPlan.crateCount(600, 120, 1, 8, 0) < BuildingPlan.crateCount(600, 120, 1, 8, 1)
+	)
+	local cells = {}
+	for x = 0, 30, 3 do
+		table.insert(cells, { X = x, Y = 0, Z = 0, Wall = x % 6 == 0 })
+		table.insert(cells, { X = x, Y = 12, Z = 0, Wall = false })
+	end
+	local spots = BuildingPlan.pickSpots(cells, 6, 5, 4, FoliagePlan.rng(5))
+	local spaced = true
+	for i = 1, #spots do
+		for j = i + 1, #spots do
+			local p1, p2 = spots[i], spots[j]
+			if math.abs(p1.Y - p2.Y) < 4 and math.abs(p1.X - p2.X) < 5 then
+				spaced = false
+			end
+		end
+	end
+	check("buildings: crate spots are spaced and use both floors", spaced and #spots == 6)
+	check("buildings: crate spots prefer walls", spots[1].Wall == true)
+	check(
+		"buildings: crate kind pick follows weights",
+		BuildingPlan.weightedPick(
+			Config.Buildings.CrateKinds,
+			{ "Crate", "Cabinet", "WeaponBox", "Safe" },
+			0.01
+		)
+				== "Crate"
+			and BuildingPlan.weightedPick(
+					Config.Buildings.CrateKinds,
+					{ "Crate", "Cabinet", "WeaponBox", "Safe" },
+					0.99
+				)
+				== "Safe"
+	)
+
+	-- Foliage keeps clear of placed buildings (authored studs).
+	local fb =
+		FoliagePlan.raidBlockers(8, 6, 14, 12, { { X = -150, Z = -80, SX = 20, SZ = 20, Yaw = 0 } })
+	check("buildings: foliage avoids a placed building", FoliagePlan.blocked(-150, -80, fb))
+	check(
+		"buildings: old greybox houses no longer block foliage",
+		not FoliagePlan.blocked(RaidLayout.Houses[1].X, RaidLayout.Houses[1].Z, fb)
+			or FoliagePlan.blocked(
+				RaidLayout.Houses[1].X,
+				RaidLayout.Houses[1].Z,
+				FoliagePlan.raidBlockers(8, 0, 0, 0, {})
+			)
+	)
+	check(
+		"buildings: ground is dark green grass",
+		Config.Ground.GrassColor[1] < 60
+			and Config.Ground.GrassColor[2] > Config.Ground.GrassColor[1]
+			and Config.Ground.Snow == false
+	)
+end
+
+-- ── Empty loadout and extract names ──
+do
+	check(
+		"kit: a real raid with nothing equipped gets no gun",
+		not KitRules.grantsPracticeGun(false, 0)
+	)
+	check(
+		"kit: real guns never add a practice gun",
+		not KitRules.grantsPracticeGun(true, 1) and not KitRules.grantsPracticeGun(false, 2)
+	)
+	check(
+		"kit: only the raid-place sandbox gets the practice Makarov",
+		KitRules.grantsPracticeGun(true, 0)
+	)
+	local banned = {
+		"bus stop",
+		"factory gate",
+		"gate 3",
+		"gate 0",
+		"cellars",
+		"smuggler's boat",
+		"zb-1011",
+		"zb-1012",
+		"old gas station",
+		"trailer park",
+		"railroad to tarkov",
+		"rusted tram depot (tarkov)",
+		"crossroads",
+		"military checkpoint",
+		"scav checkpoint",
+		"rb-pp",
+		"dorms v-ex",
+		"bridge v-ex",
+		"outskirts",
+		"emercom checkpoint",
+		"interchange",
+		"ruaf roadblock",
+		"old station",
+		"sunken village",
+	}
+	local names = {}
+	local ok = true
+	for _, ex in RaidLayout.Extracts do
+		local n = string.lower(ex.Name)
+		names[ex.Name] = true
+		for _, b in banned do
+			if n == b then
+				ok = false
+			end
+		end
+	end
+	check(
+		"extracts: renamed to originals",
+		names["Rusted Tram Depot"] == true and names["Kolkhoz Grain Silo"] == true
+	)
+	check("extracts: none share a known extraction-game exit name", ok)
 end
 
 print(string.format("%d unit checks passed, %d failed", passes, failures))

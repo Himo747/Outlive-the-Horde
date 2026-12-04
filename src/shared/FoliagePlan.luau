@@ -82,7 +82,8 @@ function FoliagePlan.raidBlockers(
 	marginRoad: number,
 	marginBuilding: number,
 	marginExtract: number,
-	marginSpawn: number
+	marginSpawn: number,
+	houses: { Box }?
 ): Blockers
 	-- Cross roads are 16 authored studs wide, centred on the origin axes.
 	local half = 8 + marginRoad
@@ -92,7 +93,8 @@ function FoliagePlan.raidBlockers(
 		inflate(-half, half, size.Z0, size.Z1, 0),
 	}
 	local boxes: { Box } = {}
-	for _, h in RaidLayout.Houses do
+	local list: { Box } = houses or (RaidLayout.Houses :: any)
+	for _, h in list do
 		table.insert(boxes, {
 			X = h.X,
 			Z = h.Z,

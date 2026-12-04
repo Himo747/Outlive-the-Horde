@@ -123,6 +123,40 @@ local Config = {
 		TrunkProbeMinHits = 3,
 		DebugColliders = false, -- true: TrunkCollider Transparency 0.5 + a per-tree print
 	},
+	-- Luke's building models, found by name under ReplicatedStorage/ServerStorage.Assets
+	-- (any subfolder except Foliage). World studs; his models are not run through World.Scale.
+	Buildings = {
+		RaidMax = 18, -- total raid buildings; every distinct "(interior)" model gets a spot first
+		AllowRepeats = true, -- fill leftover road frontage with repeats (different yaw/side)
+		Setback = 5, -- road edge to building front
+		Gap = 6, -- min clear gap between two buildings
+		IntersectionClear = 8, -- keep the crossroads open
+		Step = 4,
+		FenceInset = 10, -- keep off the perimeter fence
+		ExtractMargin = 14,
+		SpawnRadius = 14, -- player spawns stay outside buildings
+		ZombieSpawnRadius = 8,
+		LobbyInset = 3, -- lot edge to the back of a lobby building
+		LobbyGap = 6,
+		-- World-stud keep-out around the stash, kiosk, bench, queue pad, spawn, quartermaster.
+		LobbyKeepOut = { X0 = -66, X1 = 66, Z0 = -58, Z1 = 72 },
+		-- Interior scan (runtime raycasts against the placed clone).
+		ScanStep = 3, -- grid spacing in studs
+		MinClearance = 6.5, -- floor-to-ceiling, so table tops don't count as floor
+		DoorClear = 7, -- no crate this close to a doorway or a door-named part
+		MaxFloors = 4,
+		AreaPerCrate = 120, -- square studs of interior floor per crate
+		CratesMin = 1,
+		CratesMax = 8,
+		CrateSpacing = 5,
+		CrateKinds = { Crate = 50, Cabinet = 25, WeaponBox = 15, Safe = 10 },
+	},
+	-- Ground look. Parts use Grass material with this colour; terrain Grass is tinted too.
+	Ground = {
+		GrassColor = { 38, 58, 30 }, -- dark green; RGB 0-255
+		LobbyGrass = true, -- false keeps the concrete courtyard
+		Snow = false, -- the old white dusting layer on top of the ground
+	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {
 		LobbyMusic = 1840163823, -- The Haunted Piano (APMOfficial, 80s)

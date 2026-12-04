@@ -460,8 +460,9 @@ function RaidService.begin(
 	if raid and raid.Running then
 		return
 	end
-	local folder = RaidMap.build(workspace, opts.InPlace)
-	FoliageService.placeRaid(folder, RaidMap.origin(opts.InPlace), opts.RaidId)
+	-- Buildings first, then trees, so foliage keeps clear of the building footprints.
+	local folder, buildingBoxes = RaidMap.build(workspace, opts.InPlace, opts.RaidId)
+	FoliageService.placeRaid(folder, RaidMap.origin(opts.InPlace), opts.RaidId, buildingBoxes)
 	local now = os.clock()
 	local r: Raid = {
 		Id = opts.RaidId,

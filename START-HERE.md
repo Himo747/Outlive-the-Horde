@@ -43,7 +43,7 @@ git pull
 .\rojo serve raid.project.json
 ```
 
-Open a **separate** Studio place, Connect, Play. This is a **sandbox raid**: you spawn in the town with a virtual Makarov so you can shoot, loot, and fight zombies. Extract/death **do not** write a lobby profile. Use the lobby in-place path above to test stash commits.
+Open a **separate** Studio place, Connect, Play. This is a **sandbox raid**: you spawn in the town with a practice Makarov so you can shoot, loot, and fight zombies (the sandbox is the only place a free gun is handed out — a real raid gives you exactly what you equipped, so nothing equipped means you go in **UNARMED**). Extract/death **do not** write a lobby profile. Use the lobby in-place path above to test stash commits.
 
 ## Get an update while Rojo is running
 
@@ -55,6 +55,21 @@ git pull
 ```
 
 Rojo picks it up automatically. If the update changed `default.project.json`, `lobby.project.json`, or `raid.project.json`, press Ctrl+C in the Rojo window and run the same `.\rojo serve` command again.
+
+## Building pack (lobby + raid)
+
+Your buildings live in your Studio place under `ReplicatedStorage.Assets` (any subfolder is fine; `ServerStorage.Assets` works too). Rojo doesn't manage that folder (`$ignoreUnknownInstances`), so nothing is wiped by `rojo serve`. The server finds Models by name (case and spacing don't matter):
+
+- **`Lobby Building 1`**, **`Lobby Building 2`**, **`Lobby Building 3`** replace the generated courtyard blocks. Building 3 (the L) goes in the **north-west corner** with its two arms along the north and west edges; the server works out which way the L opens from its parts. Building 1 goes on the **east** side and Building 2 on the **south** side, both facing the courtyard. The stash, vendor, quartermaster, gear bench, queue pad and spawn stay in the middle; buildings are pushed outward (and the lot widened) if they would cover them. A missing building falls back to the old generated block on that side, with a warning.
+- Every Model with **`(interior)`** in its name replaces the generated raid houses. They are laid along both sides of the cross roads with the **door side facing the road** (a part or model named Door/Entrance marks the door; otherwise the model's front, -Z / LookVector, is used). They never overlap each other, the roads, the extract pads, or player/zombie spawns; any that don't fit are left out and listed in Output. Each distinct model gets a spot first, then leftover frontage is filled with repeats at a different spot (up to `Config.Buildings.RaidMax`, default 18). The layout is fixed per raid id. Trees are placed **after** buildings and keep clear of them and the roads.
+- **Crates:** after placing a raid building the server raycasts a grid inside it to find floor under a roof (multi-storey works) and measures the interior floor area. Crates (Crate / Cabinet / Weapon box / Safe, same loot tables as before) go against walls, never in doorways and never clipping walls or each other — about one per 120 square studs, 1 to 8 per building, with some randomness. The loot "inside the house" check uses the building's bounding box.
+- Your models' own doors are left alone; no extra hinged doors are added. Parts are anchored, so zombie pathfinding treats the walls as obstacles.
+- Studio overrides (number/string attributes on the Model in Assets): `ZE_Front` = `"+X"`, `"-X"`, `"+Z"` or `"-Z"` if a building faces the wrong way; `ZE_Yaw` = 0/90/180/270 on Lobby Building 3 if the L lands the wrong way round.
+- Tip: give each Model an upright pivot (PrimaryPart or WorldPivot) — a tilted pivot places the building tilted (Output warns).
+
+Output to look for: `[ZE] Buildings (lobby): lobby 1=yes 2=yes 3=yes; N interior model(s): …`, one `Lobby Building i at (x, z) yaw …` per lobby building, and in the raid one line per building (`interior ~A sq studs …, C crate(s), front …`) plus `[ZE] Buildings: raid placed N (U of M models), K crates; skipped (no room): …`.
+
+Ground: the raid map and the lobby lot are dark green Grass. Tweak `Config.Ground.GrassColor` (RGB, default 38, 58, 30); `LobbyGrass = false` brings the concrete courtyard back, `Snow = true` brings back the white dusting. Roads stay asphalt.
 
 ## Tree pack (foliage)
 
@@ -119,13 +134,13 @@ Camera is locked first-person. All of this is server-checked; the UI only sends 
 ### M2 — queue + raid
 
 1. Stand on the pad and use the proximity prompt **Start raid countdown**. The 2-minute countdown (8s in Studio) starts only then, not when you walk in. Leave the pad to drop out; if the pad empties, the countdown cancels. Max 20. Squadmates not on the pad stay behind and get a toast.
-2. When it hits 0 you are moved to the **raid town** (houses, roads, two green EXTRACT pads, a 30:00 timer). Spawns are spread around the edge.
+2. When it hits 0 you are moved to the **raid town** (your `(interior)` buildings along the roads, dark green grass, two green EXTRACT pads — **Rusted Tram Depot** (west) and **Kolkhoz Grain Silo** (east) — and a 30:00 timer). Spawns are spread around the edge.
 3. Walk into a green extract and **stand still for 8 seconds** (taking damage resets the hold). You return to the courtyard. Equipped loadout (and any loot, see M4) is committed back. Death (or the 30-minute timeout) drops a body bag; uninsured brought gear is lost; insured gear returns **after the raid ends** if nobody looted those items off the bag.
 4. Tutorial steps Raid and Extract complete on this path (Loot completes when you search a container).
 
 ### M3 — guns (raid only)
 
-1. Equip the **Makarov** and **9x18 ammo** at the bench (and a backpack), then enter a raid. The vendor also sells an **SKS** and an **AKM** if you have the roubles.
+1. Equip the **Makarov** and **9x18 ammo** at the bench (and a backpack), then enter a raid. (Go in with nothing equipped and the HUD shows **UNARMED** — no free pistol; 1/2 do nothing.) The vendor also sells an **SKS** and an **AKM** if you have the roubles.
 2. **Left click** fire, **right click** hold ADS (tighter spread, FOV tightens, viewmodel pulls in). You should see a tracer and muzzle flash and hear a gunshot (pitch varies per shot; sounds roll off with distance). **R** reloads — the viewmodel tilts, the mag drops out and seats, and ammo updates when the reload finishes. An empty mag is a longer reload than a tactical one; sprinting or switching weapons cancels it. Empty click is a dry-fire (press R; it no longer auto-reloads). **1** / **2** switch primary / secondary. Ammo HUD is bottom-right (`7/24`).
 3. **Left Shift** hold to sprint (first-person stays on, FOV kicks out slightly). You can't fire or ADS while sprinting. A stamina bar sits at the bottom-center; after it empties you must wait for it to refill past the tick before sprinting again. A heavy pack (4+ carry items) sprints slower.
 4. **I** or **G** opens your equipped slots and backpack grid (Tab is also bound, but Roblox's player list often eats Tab — the player list is disabled in a raid). A hint is on the bottom-right of the HUD. Use a bandage / AI-2 to heal over a few seconds; Drop tosses an item onto the ground as a searchable pile. **F3** toggles a debug overlay (which client modules started, zombie AI/distance). If something is still broken, screenshot the overlay and the Output window (`[ZE]` lines).

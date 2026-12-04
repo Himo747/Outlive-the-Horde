@@ -9,6 +9,7 @@ local CombatMath = require(ReplicatedStorage.Shared.CombatMath)
 local Config = require(ReplicatedStorage.Shared.Config)
 local Grid = require(ReplicatedStorage.Shared.Grid)
 local Items = require(ReplicatedStorage.Shared.Items)
+local KitRules = require(ReplicatedStorage.Shared.KitRules)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local Slots = require(ReplicatedStorage.Shared.Slots)
 local Stance = require(ReplicatedStorage.Shared.Stance)
@@ -266,7 +267,7 @@ function CombatService.refresh(player: Player)
 			setGun(kit, slot, makeGun(member, slot, entry.InstId, entry.DefId))
 		end
 	end
-	if next(kit.Guns) == nil and member.Sandbox then
+	if next(kit.Guns) == nil and KitRules.grantsPracticeGun(member.Sandbox, 0) then
 		setGun(kit, "Secondary", virtualGun())
 	end
 	settleActive(kit)
@@ -281,11 +282,9 @@ function CombatService.equip(player: Player)
 	end
 	local kit: Kit = { Active = "Secondary", Guns = {}, SwapUntil = 0 }
 	kits[player] = kit
+	-- refresh() builds guns only from the loadout slots (and the sandbox practice gun).
+	-- A raid with nothing equipped stays unarmed: no free pistol, no ammo.
 	CombatService.refresh(player)
-	-- Sandbox (or a raid with no gun): give a virtual Makarov so the range is usable.
-	if next(kit.Guns) == nil then
-		setGun(kit, "Secondary", virtualGun())
-	end
 	settleActive(kit)
 	push(player)
 end

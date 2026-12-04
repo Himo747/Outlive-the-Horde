@@ -37,8 +37,8 @@ RaidLayout.Spawns = {
 
 -- Always-open extracts (hold to leave). Two, on opposite sides of town.
 RaidLayout.Extracts = {
-	{ Name = "Bus stop", X = -200, Z = 0, SX = 16, SZ = 12 },
-	{ Name = "Factory gate", X = 200, Z = 20, SX = 16, SZ = 12 },
+	{ Name = "Rusted Tram Depot", X = -200, Z = 0, SX = 16, SZ = 12 },
+	{ Name = "Kolkhoz Grain Silo", X = 200, Z = 20, SX = 16, SZ = 12 },
 } :: { Extract }
 
 -- House footprints (centres + sizes). Wooden dachas and small panel flats.

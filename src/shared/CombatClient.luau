@@ -255,6 +255,12 @@ function CombatClient.start()
 		ammo.Visible = show
 		cross.Visible = show
 		hint.Visible = true
+		if inRaidNow() and not show then
+			-- Raided with nothing equipped: no gun, no ammo, 1/2 do nothing.
+			ammo.Visible = true
+			ammo.Text = "UNARMED"
+			return
+		end
 		if not show then
 			return
 		end
@@ -493,7 +499,9 @@ function CombatClient.start()
 			return
 		end
 		if (state.Guns :: any)[slotName] == nil then
-			flash("NO GUN IN THAT SLOT", Color3.fromRGB(220, 200, 120))
+			if state.DefId ~= nil then
+				flash("NO GUN IN THAT SLOT", Color3.fromRGB(220, 200, 120))
+			end
 			return
 		end
 		DebugHud.noteInput("Weapon " .. source .. " -> " .. slotName)

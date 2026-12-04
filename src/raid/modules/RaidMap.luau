@@ -5,11 +5,26 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Config = require(ReplicatedStorage.Shared.Config)
+local FoliagePlan = require(ReplicatedStorage.Shared.FoliagePlan)
 local HouseInterior = require(ReplicatedStorage.Shared.HouseInterior)
 local RaidLayout = require(ReplicatedStorage.Shared.RaidLayout)
 local Util = require(ReplicatedStorage.Shared.Util)
 
+local BuildingService = require(script.Parent.BuildingService)
+
 local RaidMap = {}
+
+function RaidMap.grassColor(): Color3
+	local c = Config.Ground.GrassColor
+	return Color3.fromRGB(c[1], c[2], c[3])
+end
+
+-- Terrain Grass gets the same tint, in case the place has terrain under the map.
+function RaidMap.tintTerrain()
+	pcall(function()
+		workspace.Terrain:SetMaterialColor(Enum.Material.Grass, RaidMap.grassColor())
+	end)
+end
 
 local C = {
 	Concrete = Color3.fromRGB(118, 120, 122),
@@ -302,19 +317,33 @@ function RaidMap.origin(inPlace: boolean): Vector3
 	return Vector3.zero
 end
 
-function RaidMap.build(parent: Instance, inPlace: boolean): Model
+-- Returns the map model and foliage keep-out boxes for Luke's buildings (authored studs),
+-- or nil boxes when the greybox houses were built instead.
+function RaidMap.build(
+	parent: Instance,
+	inPlace: boolean,
+	raidId: string?
+): (Model, { FoliagePlan.Box }?)
 	applyLighting()
+	RaidMap.tintTerrain()
 	local origin = RaidMap.origin(inPlace)
 	local root = Instance.new("Model")
 	root.Name = "Raid"
 	root.Parent = parent
+	local found = BuildingService.discover("raid")
+	local usePack = #found.Interiors > 0
+	if not usePack then
+		warn("[ZE] Buildings: no '(interior)' models under Assets; using the greybox houses")
+	end
 
 	local size = RaidLayout.Size
 	local w, d = size.X1 - size.X0, size.Z1 - size.Z0
 	local cx, cz = origin.X + (size.X0 + size.X1) / 2, origin.Z + (size.Z0 + size.Z1) / 2
-	box(root, "Ground", cx, 0, cz, w + 20, 1, d + 20, C.Grass, Enum.Material.Ground)
-	box(root, "Snow", cx, 0.52, cz, w + 24, 0.08, d + 24, C.Snow, Enum.Material.Snow).CanCollide =
-		false
+	box(root, "Ground", cx, 0, cz, w + 20, 1, d + 20, RaidMap.grassColor(), Enum.Material.Grass)
+	if Config.Ground.Snow then
+		box(root, "Snow", cx, 0.52, cz, w + 24, 0.08, d + 24, C.Snow, Enum.Material.Snow).CanCollide =
+			false
+	end
 	-- Cross roads
 	box(root, "RoadX", cx, 0.55, cz, w - 20, 0.2, 16, C.Asphalt, Enum.Material.Asphalt)
 	box(root, "RoadZ", cx, 0.55, cz, 16, 0.2, d - 20, C.Asphalt, Enum.Material.Asphalt)
@@ -373,8 +402,10 @@ function RaidMap.build(parent: Instance, inPlace: boolean): Model
 	local houses = Instance.new("Folder")
 	houses.Name = "Houses"
 	houses.Parent = root
-	for _, h in RaidLayout.Houses do
-		house(houses, h.Kind, h.X, h.Z, h.SX, h.SZ, h.Yaw, origin)
+	if not usePack then
+		for _, h in RaidLayout.Houses do
+			house(houses, h.Kind, h.X, h.Z, h.SX, h.SZ, h.Yaw, origin)
+		end
 	end
 
 	local extracts = Instance.new("Folder")
@@ -433,12 +464,19 @@ function RaidMap.build(parent: Instance, inPlace: boolean): Model
 	root.WorldPivot = CFrame.new(origin)
 	root:ScaleTo(Config.World.Scale)
 
+	-- Luke's buildings are full size already: placed after ScaleTo, on the grass top.
+	local boxes: { FoliagePlan.Box }? = nil
+	if usePack then
+		local groundY = origin.Y + Config.world(0.5)
+		boxes = BuildingService.placeRaid(houses, origin, raidId or "studio", groundY, found)
+	end
+
 	-- Dummies stay R15-sized (added after ScaleTo).
 	dummy(root, Config.world(8), Config.world(8), origin)
 	dummy(root, Config.world(-8), Config.world(12), origin)
 	dummy(root, Config.world(14), Config.world(-6), origin)
 
-	return root
+	return root, boxes
 end
 
 function RaidMap.destroy(folder: Instance?)
