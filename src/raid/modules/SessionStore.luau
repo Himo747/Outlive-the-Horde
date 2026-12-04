@@ -35,8 +35,27 @@ export type Session = {
 local memory: { [string]: Session } = {}
 local store: DataStore? = nil
 local apiTried = false
+local apiDenied = false
+local warnedMemory = false
+
+local function noteApiDenied(err: any)
+	apiDenied = true
+	store = nil
+	if not warnedMemory then
+		warnedMemory = true
+		warn(
+			"[ZE] DataStore unavailable (Studio API access is off). Raid sessions are in-memory only. Enable Game Settings → Security → Studio Access to API Services to persist."
+		)
+		if err ~= nil then
+			warn("[ZE] DataStore error was:", err)
+		end
+	end
+end
 
 local function getStore(): DataStore?
+	if apiDenied then
+		return nil
+	end
 	if apiTried then
 		return store
 	end
@@ -48,6 +67,7 @@ local function getStore(): DataStore?
 		store = result
 		return result
 	end
+	noteApiDenied(result)
 	return nil
 end
 
@@ -69,8 +89,8 @@ function SessionStore.write(session: Session): boolean
 		ds:SetAsync(keyOf(session.RaidId), session)
 	end)
 	if not ok then
-		warn("[ZE] RaidSession write failed:", err)
-		return false
+		noteApiDenied(err)
+		return true -- kept in memory
 	end
 	return true
 end
@@ -89,6 +109,9 @@ function SessionStore.read(raidId: string): Session?
 	if ok and type(result) == "table" and type(result.RaidId) == "string" then
 		memory[raidId] = result
 		return result
+	end
+	if not ok then
+		noteApiDenied(result)
 	end
 	return nil
 end

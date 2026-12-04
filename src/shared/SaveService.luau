@@ -21,9 +21,28 @@ export type Session = {
 local memory: { [string]: { Data: any, LockJob: string, LockAt: number } } = {}
 local store: DataStore? = nil
 local apiTried = false
+local apiDenied = false
+local warnedMemory = false
 local jobId = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
 
+local function noteApiDenied(err: any)
+	apiDenied = true
+	store = nil
+	if not warnedMemory then
+		warnedMemory = true
+		warn(
+			"[ZE] DataStore unavailable (Studio API access is off). Profiles are in-memory only this session. Enable Game Settings → Security → Studio Access to API Services to persist."
+		)
+		if err ~= nil then
+			warn("[ZE] DataStore error was:", err)
+		end
+	end
+end
+
 local function getStore(): DataStore?
+	if apiDenied then
+		return nil
+	end
 	if apiTried then
 		return store
 	end
@@ -35,6 +54,7 @@ local function getStore(): DataStore?
 		store = result
 		return result
 	end
+	noteApiDenied(result)
 	return nil
 end
 
@@ -66,7 +86,7 @@ function SaveService.open(key: string, default: any, sanitize: (any) -> any): Se
 		end)
 	end)
 	if not ok then
-		warn("[ZE] DataStore open failed, using memory:", err)
+		noteApiDenied(err)
 		local data = sanitize(default)
 		memory[key] = { Data = data, LockJob = jobId, LockAt = os.clock() }
 		return newSession(key, "Memory", data)
@@ -94,8 +114,13 @@ function SaveService.commit(session: Session, data: any, release: boolean): bool
 		ds:SetAsync(session.Key, data)
 	end)
 	if not ok then
-		warn("[ZE] DataStore commit failed:", err)
-		return false
+		noteApiDenied(err)
+		memory[session.Key] = { Data = data, LockJob = jobId, LockAt = os.clock() }
+		session.Mode = "Memory"
+		if release then
+			session.Closed = true
+		end
+		return true
 	end
 	if release then
 		session.Closed = true

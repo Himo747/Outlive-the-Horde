@@ -102,14 +102,18 @@ local Config = {
 		GroundRayDepth = 80,
 		-- CollisionFidelity cannot be changed at runtime (TriangleMeshPart docs),
 		-- so pack meshes are made non-collidable and each tree gets a thin cylinder.
-		TrunkRadiusScale = 0.08, -- of the model's min horizontal bbox, unless a trunk part is found
+		TrunkRadiusScale = 0.08, -- fallback if silhouette sampling fails
 		TrunkRadiusMin = 0.6,
-		TrunkRadiusMax = 2.5,
+		TrunkRadiusMax = 6, -- big trunks are thicker than the old 2.5 cap
 		TrunkHeightMin = 12, -- collider always starts at the ground and is at least this tall
 		TrunkHeightMax = 32,
 		TreeMinHeight = 8, -- world-stud bbox height: taller than this is always a tree, even in Bushes
 		TrunkAttribute = "ZE_TrunkRadius", -- studs at the pack model's scale 1; multiplied by ScaleTo
-		DebugColliders = false, -- true: TrunkCollider Transparency 0.5 so you can see the barrier
+		TrunkProbeHeights = { 1, 3, 5 }, -- studs above ground for silhouette rays
+		TrunkProbeDirections = 8,
+		TrunkProbeReach = 24, -- start this far out; widened to the bbox if the crown is bigger
+		TrunkProbeMinHits = 3,
+		DebugColliders = false, -- true: TrunkCollider Transparency 0.5 + a per-tree print
 	},
 	-- Lobby music: official APM Music tracks, IsPublicDomain=true, verified 2026-12-02.
 	Audio = {

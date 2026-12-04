@@ -462,4 +462,30 @@ function FoliagePlan.looksLikeTree(
 	return sizeY >= minHeight and sizeY >= width * 0.8
 end
 
+-- Hits are world XZ points where inward horizontal rays first touch the trunk.
+-- Centre is the centroid; radius is the furthest hit (the silhouette).
+function FoliagePlan.trunkFromHits(hits: { Point }): (number?, number?, number?)
+	if #hits < 3 then
+		return nil, nil, nil
+	end
+	local sx, sz = 0, 0
+	for _, h in hits do
+		sx += h.X
+		sz += h.Z
+	end
+	local cx, cz = sx / #hits, sz / #hits
+	local maxR = 0
+	for _, h in hits do
+		local dx, dz = h.X - cx, h.Z - cz
+		local r = math.sqrt(dx * dx + dz * dz)
+		if r > maxR then
+			maxR = r
+		end
+	end
+	if maxR <= 0 then
+		return nil, nil, nil
+	end
+	return cx, cz, maxR
+end
+
 return table.freeze(FoliagePlan)

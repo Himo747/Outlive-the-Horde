@@ -206,24 +206,148 @@ end
 
 -- Anchored Block in the Default collision group, sitting on the ground hit.
 -- A Block avoids Cylinder axis mistakes and is reliable against players.
+local function isFoliageObstacle(inst: Instance): boolean
+	if
+		inst.Name == COLLIDER_NAME
+		or inst.Name == "ColliderTest"
+		or inst:GetAttribute("ZE_TrunkCollider") == true
+	then
+		return true
+	end
+	local cur: Instance? = inst
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") then
+			local m = cur :: Model
+			if
+				processed[m]
+				or m:FindFirstChild(COLLIDER_NAME)
+				or FoliagePlan.isFoliageName(m.Name)
+			then
+				return true
+			end
+		elseif cur:IsA("Folder") and string.lower(cur.Name) == "foliage" then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+-- Skip already-processed trees, other foliage, and colliders so the ground
+-- point is real terrain, not a canopy or a neighbouring TrunkCollider.
+local function groundAt(x: number, z: number, ignore: { Instance }): Vector3?
+	local list: { Instance } = {}
+	for _, inst in ignore do
+		table.insert(list, inst)
+	end
+	local top = Config.world(Config.Foliage.GroundRayHeight)
+	local bottom = top - Config.world(Config.Foliage.GroundRayDepth)
+	local y = top
+	for _ = 1, 12 do
+		if y <= bottom + 0.5 then
+			return nil
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = list
+		local hit = Workspace:Raycast(Vector3.new(x, y, z), Vector3.new(0, bottom - y, 0), params)
+		if not hit then
+			return nil
+		end
+		local inst = hit.Instance
+		if isFoliageObstacle(inst) then
+			local skip: Instance = inst:FindFirstAncestorOfClass("Model") or inst
+			table.insert(list, skip)
+		elseif
+			hit.Normal.Y < 0.7
+			or inst.Name == "Window"
+			or inst.Name == "DoorLeaf"
+			or inst.Name == "Lintel"
+		then
+			table.insert(list, inst)
+			y = hit.Position.Y - 0.05
+		else
+			return hit.Position
+		end
+	end
+	return nil
+end
+
+local function clearColliders(model: Model)
+	for _, d in model:GetChildren() do
+		if
+			d:IsA("BasePart")
+			and (d.Name == COLLIDER_NAME or d:GetAttribute("ZE_TrunkCollider") == true)
+		then
+			d:Destroy()
+		end
+	end
+end
+
+-- After ScaleTo/PivotTo (or on an already-placed Workspace tree): horizontal
+-- rays against the tree's own parts at 1/3/5 studs. Visuals have CanQuery=false
+-- (and CanCollide=false); docs say spatial queries never include CanQuery=false
+-- parts, so we flip CanQuery on for the probes only. Rays use the part's
+-- CollisionFidelity (Box/Hull/Default), not the rendered triangles.
+local function measureSilhouette(
+	model: Model,
+	ground: Vector3,
+	guessX: number,
+	guessZ: number
+): (number?, number?, number?)
+	local cfg = Config.Foliage
+	local _cf, bboxSize = model:GetBoundingBox()
+	local reach = math.max(cfg.TrunkProbeReach, math.max(bboxSize.X, bboxSize.Z) / 2 + 4)
+	local saved: { [BasePart]: boolean } = {}
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") and d.Name ~= COLLIDER_NAME then
+			saved[d] = d.CanQuery
+			d.CanQuery = true
+		end
+	end
+	local hits: { FoliagePlan.Point } = {}
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { model }
+	local dirs = cfg.TrunkProbeDirections
+	if type(dirs) ~= "number" or dirs < 4 then
+		dirs = 8
+	end
+	local heights = cfg.TrunkProbeHeights
+	if type(heights) ~= "table" then
+		heights = { 1, 3, 5 }
+	end
+	for _, hy in heights do
+		local y = ground.Y + hy
+		for i = 1, dirs do
+			local ang = ((i - 1) / dirs) * math.pi * 2
+			local ox, oz = math.cos(ang), math.sin(ang)
+			local origin = Vector3.new(guessX + ox * reach, y, guessZ + oz * reach)
+			local dir = Vector3.new(-ox * reach * 2, 0, -oz * reach * 2)
+			local hit = Workspace:Raycast(origin, dir, params)
+			if hit and hit.Instance.Name ~= COLLIDER_NAME then
+				table.insert(hits, { X = hit.Position.X, Y = hit.Position.Y, Z = hit.Position.Z })
+			end
+		end
+	end
+	for part, query in saved do
+		if part.Parent then
+			part.CanQuery = query
+		end
+	end
+	if #hits < cfg.TrunkProbeMinHits then
+		return nil, nil, nil
+	end
+	return FoliagePlan.trunkFromHits(hits)
+end
+
 local function addTrunkCollider(model: Model, ground: Vector3, scale: number): boolean
+	clearColliders(model)
 	local cfg = Config.Foliage
 	local bboxCf, bboxSize = model:GetBoundingBox()
 	local diameter, trunkH, trunkPart, points = detectTrunk(model, bboxSize)
-	local radius = FoliagePlan.trunkRadius({
-		Override = readOverride(model),
-		Scale = scale,
-		BBoxX = bboxSize.X,
-		BBoxZ = bboxSize.Z,
-		TrunkDiameter = diameter,
-		RadiusScale = cfg.TrunkRadiusScale,
-		RadiusMin = cfg.TrunkRadiusMin,
-		RadiusMax = cfg.TrunkRadiusMax,
-	})
-	local cap = math.max(cfg.TrunkHeightMax, cfg.TrunkHeightMin)
-	local height = FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cap)
 	local bottomY = bboxCf.Position.Y - bboxSize.Y / 2
-	local band = math.max(2, bboxSize.Y * 0.2)
+	local band = 3 -- parts whose bottoms sit near the ground, not the whole crown
 	local x, z = ground.X, ground.Z
 	if trunkPart then
 		x = trunkPart.Position.X
@@ -232,8 +356,30 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number): b
 		local cx, cz = FoliagePlan.lowestCentroid(points, bottomY, band)
 		if cx ~= nil and cz ~= nil then
 			x, z = cx, cz
+		else
+			x, z = bboxCf.Position.X, bboxCf.Position.Z
 		end
 	end
+	-- Refine with a silhouette probe taken after the final ScaleTo / PivotTo.
+	local mx, mz, measured = measureSilhouette(model, ground, x, z)
+	local radius: number
+	if mx ~= nil and mz ~= nil and measured ~= nil then
+		x, z = mx, mz
+		radius = math.clamp(measured, cfg.TrunkRadiusMin, cfg.TrunkRadiusMax)
+	else
+		radius = FoliagePlan.trunkRadius({
+			Override = readOverride(model),
+			Scale = scale,
+			BBoxX = bboxSize.X,
+			BBoxZ = bboxSize.Z,
+			TrunkDiameter = diameter,
+			RadiusScale = cfg.TrunkRadiusScale,
+			RadiusMin = cfg.TrunkRadiusMin,
+			RadiusMax = cfg.TrunkRadiusMax,
+		})
+	end
+	local cap = math.max(cfg.TrunkHeightMax, cfg.TrunkHeightMin)
+	local height = FoliagePlan.trunkHeight(bboxSize.Y, trunkH, cfg.TrunkHeightMin, cap)
 	local col = Instance.new("Part")
 	col.Name = COLLIDER_NAME
 	col.Shape = Enum.PartType.Block
@@ -249,18 +395,28 @@ local function addTrunkCollider(model: Model, ground: Vector3, scale: number): b
 	col.Material = Enum.Material.SmoothPlastic
 	col.Color = Color3.fromRGB(80, 70, 60)
 	col:SetAttribute("ZE_TrunkCollider", true)
-	local groupOk = pcall(function()
+	pcall(function()
 		col.CollisionGroup = "Default"
 	end)
 	col.Parent = model
-	-- Re-assert after parenting (some packs have scripts/constraints that tinker with children).
 	col.Anchored = true
 	col.CanCollide = true
 	col.CanQuery = true
-	if groupOk then
-		pcall(function()
-			col.CollisionGroup = "Default"
-		end)
+	pcall(function()
+		col.CollisionGroup = "Default"
+	end)
+	if cfg.DebugColliders then
+		print(
+			("[ZE] Foliage debug: %s height=%.1f radius=%.2f at (%.1f, %.1f, %.1f)%s"):format(
+				model:GetFullName(),
+				bboxSize.Y,
+				radius,
+				x,
+				ground.Y,
+				z,
+				if measured then " (measured)" else " (fallback)"
+			)
+		)
 	end
 	if col.Parent ~= model or not col.CanCollide or not col.Anchored then
 		warn(
@@ -289,36 +445,23 @@ local function plant(model: Model, hit: Vector3, yaw: number, scale: number)
 	model:PivotTo(CFrame.new(hit.X, hit.Y + lift, hit.Z) * CFrame.Angles(0, yaw, 0))
 end
 
-local function groundAt(x: number, z: number, ignore: { Instance }): Vector3?
-	local height = Config.world(Config.Foliage.GroundRayHeight)
-	local depth = Config.world(Config.Foliage.GroundRayDepth)
-	local origin = Vector3.new(x, height, z)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = ignore
-	local hit = Workspace:Raycast(origin, Vector3.new(0, -depth, 0), params)
-	if not hit then
-		return nil
-	end
-	if hit.Normal.Y < 0.7 then
-		return nil
-	end
-	local inst = hit.Instance
-	if inst.Name == "Window" or inst.Name == "DoorLeaf" or inst.Name == "Lintel" then
-		return nil
-	end
-	return hit.Position
-end
-
 local function alreadyHasCollider(model: Model): boolean
 	if processed[model] then
 		return true
 	end
-	if model:FindFirstChild(COLLIDER_NAME) then
-		return true
-	end
-	if model:GetAttribute("ZE_TrunkCollider") == true then
-		return true
+	return false
+end
+
+local function ancestorHasCollider(model: Model): boolean
+	local cur: Instance? = model.Parent
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") then
+			local m = cur :: Model
+			if processed[m] or m:FindFirstChild(COLLIDER_NAME) then
+				return true
+			end
+		end
+		cur = cur.Parent
 	end
 	return false
 end
@@ -455,10 +598,7 @@ local function hasCollidablePart(model: Model): boolean
 end
 
 local function shouldProcessWorkspace(model: Model, packNames: { [string]: boolean }): boolean
-	if alreadyHasCollider(model) or isProtectedModel(model) then
-		return false
-	end
-	if processed[model] then
+	if alreadyHasCollider(model) or ancestorHasCollider(model) or isProtectedModel(model) then
 		return false
 	end
 	-- Our own clones live in a Foliage folder we created; skip if already processed,

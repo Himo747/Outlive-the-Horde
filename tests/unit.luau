@@ -1011,8 +1011,8 @@ do
 	local knobs = Config.Foliage
 	check("foliage: auto radius uses min bbox * scale, clamped max", FoliagePlan.trunkRadius({
 		Scale = 1,
-		BBoxX = 40,
-		BBoxZ = 38,
+		BBoxX = 100,
+		BBoxZ = 100,
 		RadiusScale = knobs.TrunkRadiusScale,
 		RadiusMin = knobs.TrunkRadiusMin,
 		RadiusMax = knobs.TrunkRadiusMax,
@@ -1116,6 +1116,40 @@ do
 		"foliage: a tall thin bbox looks like a tree, a wide building does not",
 		FoliagePlan.looksLikeTree(8, 60, 8, knobs.TreeMinHeight)
 			and not FoliagePlan.looksLikeTree(40, 16, 30, knobs.TreeMinHeight)
+	)
+	check("foliage: TrunkRadiusMax allows big trunks", knobs.TrunkRadiusMax >= 6)
+	-- Tall, wide trunk silhouette (radius 5, centre 10, 20) from 8 inward hits.
+	local hits = {}
+	for i = 1, 8 do
+		local ang = ((i - 1) / 8) * math.pi * 2
+		table.insert(hits, { X = 10 + 5 * math.cos(ang), Y = 3, Z = 20 + 5 * math.sin(ang) })
+	end
+	local hx, hz, hr = FoliagePlan.trunkFromHits(hits)
+	check(
+		"foliage: silhouette centre and radius match a tall wide trunk",
+		hx ~= nil
+			and hz ~= nil
+			and hr ~= nil
+			and math.abs((hx :: number) - 10) < 0.05
+			and math.abs((hz :: number) - 20) < 0.05
+			and math.abs((hr :: number) - 5) < 0.05
+	)
+	local tooFew = FoliagePlan.trunkFromHits({
+		{ X = 0, Y = 1, Z = 0 },
+		{ X = 1, Y = 1, Z = 0 },
+	})
+	check("foliage: silhouette needs at least 3 hits", tooFew == nil)
+	-- Offset hits (wider on one side) still produce a usable radius, not a tiny clamp.
+	local wideHits = {
+		{ X = 0, Y = 1, Z = 0 },
+		{ X = 12, Y = 1, Z = 0 },
+		{ X = 6, Y = 1, Z = 5 },
+		{ X = 6, Y = 1, Z = -5 },
+	}
+	local _wx, _wz, wr = FoliagePlan.trunkFromHits(wideHits)
+	check(
+		"foliage: a wide measured trunk is larger than the old 2.5 cap would allow",
+		wr ~= nil and (wr :: number) > 2.5 and (wr :: number) <= 8
 	)
 	check(
 		"foliage: empty budget yields nothing",
